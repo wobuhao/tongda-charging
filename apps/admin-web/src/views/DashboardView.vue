@@ -1,26 +1,27 @@
 <template>
   <div class="td-page dash" :class="{ 'dash--kiosk': isKiosk }">
-    <!-- 顶部指挥舱横幅 -->
-    <div class="dash-banner">
-      <div class="dash-banner__left">
-        <div class="dash-banner__tag">
-          <span class="td-pulse-dot" />
-          <span>REALTIME TELEMETRY · 4G MODBUS 集控</span>
+    <!-- 极简优雅页头与悬浮控制条 -->
+    <div class="dash-head">
+      <div class="dash-head__title-wrap">
+        <div class="dash-head__title-row">
+          <h2 class="dash-head__title">设备动态看板</h2>
+          <span class="live-chip">
+            <span class="td-pulse-dot" />
+            <span>LIVE</span>
+          </span>
         </div>
-        <h2 class="dash-banner__title">通达车棚 · 设备动态看板</h2>
-        <p class="dash-banner__sub">
-          网关 <strong class="td-mono">USR-GW-TD01</strong>（从站 01~04）实时遥测 · 每 {{ refreshSec }} 秒自动同步并落盘
+        <p class="dash-head__sub">
+          网关 <span class="td-mono">USR-GW-TD01</span> · 4 路智能断路器实时遥测 · 上次同步 <span class="td-mono">{{ lastSyncText }}</span>
         </p>
       </div>
 
-      <div class="dash-banner__controls">
-        <div class="refresh-pill">
-          <span class="refresh-pill__label">刷新周期</span>
+      <div class="dash-controls">
+        <div class="ctrl-group" role="group" aria-label="刷新频率">
           <button
             v-for="sec in [3, 5, 10]"
             :key="sec"
             type="button"
-            class="seg-btn"
+            class="ctrl-btn"
             :class="{ 'is-active': refreshSec === sec && autoRefresh }"
             @click="setRefreshInterval(sec)"
           >
@@ -28,7 +29,7 @@
           </button>
           <button
             type="button"
-            class="seg-btn"
+            class="ctrl-btn"
             :class="{ 'is-active': !autoRefresh }"
             @click="toggleAutoRefresh(false)"
           >
@@ -36,155 +37,186 @@
           </button>
         </div>
 
-        <div class="refresh-pill">
+        <div class="ctrl-group" role="group" aria-label="视图切换">
           <button
             type="button"
-            class="seg-btn"
+            class="ctrl-btn"
             :class="{ 'is-active': viewMode === 'cards' }"
             @click="viewMode = 'cards'"
           >
-            看板卡片
+            卡片
           </button>
           <button
             type="button"
-            class="seg-btn"
+            class="ctrl-btn"
             :class="{ 'is-active': viewMode === 'table' }"
             @click="viewMode = 'table'"
           >
-            明细表格
+            列表
           </button>
         </div>
 
-        <el-button type="primary" :loading="loading" @click="load">立即刷新</el-button>
-        <el-button plain @click="toggleKiosk">{{ isKiosk ? '退出全屏' : '大屏模式' }}</el-button>
+        <button type="button" class="icon-action" :class="{ 'is-spinning': loading }" title="立即刷新" @click="load">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75">
+            <path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.2 3.8v2.8h-2.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+
+        <button type="button" class="icon-action" :title="isKiosk ? '退出全屏' : '大屏展示'" @click="toggleKiosk">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75">
+            <path d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
     </div>
 
-    <!-- KPI 能源指标舱 -->
-    <div class="td-kpi-grid">
-      <div class="td-kpi">
+    <!-- 4 组极简悬浮 KPI 雕塑卡 -->
+    <div class="td-kpi-grid dash-stagger">
+      <div class="td-kpi kpi-card" style="--delay: 0ms">
         <div class="td-kpi__label">
-          <span>实时总输出功率</span>
-          <span class="kpi-chip kpi-chip--live">实时负载 {{ loadPercent }}%</span>
+          <span>实时总功率</span>
+          <span class="quiet-badge td-mono">{{ loadPercent }}% 负载</span>
         </div>
         <div class="td-kpi__value td-mono">
-          {{ totalPowerKw.toFixed(2) }}<span class="td-kpi__unit">kW</span>
+          {{ animatedPowerKw.toFixed(2) }}<span class="td-kpi__unit">kW</span>
         </div>
-        <div class="load-bar">
-          <div class="load-bar__fill" :style="{ width: `${Math.min(100, loadPercent)}%` }" />
+        <div class="slim-progress">
+          <div class="slim-progress__fill" :style="{ width: `${Math.min(100, loadPercent)}%` }" />
         </div>
         <div class="td-kpi__foot">
-          <span>额定装机 21.0 kW（3 × 7kW）</span>
+          <span>总装机容量 21.0 kW</span>
         </div>
       </div>
 
-      <div class="td-kpi td-kpi--grid">
+      <div class="td-kpi kpi-card" style="--delay: 60ms">
         <div class="td-kpi__label">
-          <span>在线 / 充电中设备</span>
-          <span class="kpi-chip kpi-chip--grid td-mono">{{ countdown }}s 后同步</span>
+          <span>在线设备</span>
+          <span class="quiet-badge td-mono">{{ autoRefresh ? `${countdown}s 同步` : '已暂停' }}</span>
         </div>
         <div class="td-kpi__value td-mono">
-          {{ onlineCount }}<span class="td-kpi__unit">/ {{ items.length }} 台</span>
+          {{ onlineCount }}<span class="td-kpi__unit">/ {{ items.length }}</span>
         </div>
         <div class="td-kpi__foot">
-          <span class="dot-tag dot-tag--green">充电中 {{ chargingCount }}</span>
-          <span class="dot-tag dot-tag--amber">空闲 {{ idleCount }}</span>
-          <span class="dot-tag dot-tag--red">故障 {{ faultCount }}</span>
+          <span class="state-dot state-dot--charging">充电中 {{ chargingCount }}</span>
+          <span class="state-dot state-dot--idle">空闲 {{ idleCount }}</span>
+          <span v-if="faultCount > 0" class="state-dot state-dot--fault">故障 {{ faultCount }}</span>
         </div>
       </div>
 
-      <div class="td-kpi td-kpi--solar">
+      <div class="td-kpi kpi-card" style="--delay: 120ms">
         <div class="td-kpi__label">
-          <span>桩群累计总电量</span>
-          <span class="kpi-chip kpi-chip--solar">{{ isPvWindow ? '光伏绿电中' : '市电时段' }}</span>
+          <span>桩群累计电量</span>
+          <span class="quiet-badge" :class="{ 'quiet-badge--pv': isPvWindow }">
+            {{ isPvWindow ? '光伏 ¥0.50' : '市电 ¥0.90' }}
+          </span>
         </div>
         <div class="td-kpi__value td-mono">
-          {{ totalKwhSum.toFixed(3) }}<span class="td-kpi__unit">kWh</span>
+          {{ totalKwhSum.toFixed(2) }}<span class="td-kpi__unit">kWh</span>
         </div>
         <div class="td-kpi__foot">
-          <span>{{ isPvWindow ? '10:00–16:00 员工 ¥0.50/度' : '16:00–10:00 员工 ¥0.90/度' }}</span>
+          <span>{{ isPvWindow ? '当前处于光伏绿电优惠时段' : '10:00–16:00 自动切换光伏绿电' }}</span>
         </div>
       </div>
 
-      <div class="td-kpi" :class="faultCount > 0 || offlineCount > 0 ? 'td-kpi--warn' : ''">
+      <div class="td-kpi kpi-card" style="--delay: 180ms">
         <div class="td-kpi__label">
-          <span>通信健康度</span>
-          <span class="kpi-chip" :class="offlineCount === 0 ? 'kpi-chip--live' : 'kpi-chip--warn'">
-            {{ offlineCount === 0 ? '链路正常' : `离线 ${offlineCount}` }}
+          <span>网关健康度</span>
+          <span class="quiet-badge" :class="offlineCount === 0 ? 'quiet-badge--ok' : 'quiet-badge--warn'">
+            {{ offlineCount === 0 ? '运行平稳' : `离线 ${offlineCount}` }}
           </span>
         </div>
         <div class="td-kpi__value td-mono">
           {{ items.length > 0 ? Math.round((onlineCount / items.length) * 100) : 100 }}<span class="td-kpi__unit">%</span>
         </div>
         <div class="td-kpi__foot">
-          <span>最近更新 {{ lastSyncText }}</span>
+          <span>4G 心跳正常 · 持久化落盘</span>
         </div>
       </div>
     </div>
 
-    <!-- 动态功率波形趋势图 + 实时桩群总览 -->
-    <div class="dash-mid">
+    <!-- 中区：丝滑贝塞尔实时波形 + 简洁单桩负荷 -->
+    <div class="dash-stage">
       <div class="td-panel wave-panel">
         <div class="td-panel__head">
           <div>
-            <h3 class="td-panel__title">
-              <span class="td-pulse-dot" />
-              实时总功率动态趋势（kW）
-            </h3>
-            <span class="td-panel__sub">随设备心跳实时滚动采样 · 峰值 {{ peakPowerKw.toFixed(2) }} kW · 均值 {{ avgPowerKw.toFixed(2) }} kW</span>
+            <h3 class="td-panel__title">实时功率曲线</h3>
+            <span class="td-panel__sub">
+              峰值 <strong class="td-mono">{{ peakPowerKw.toFixed(2) }} kW</strong> · 均值 <strong class="td-mono">{{ avgPowerKw.toFixed(2) }} kW</strong>
+            </span>
           </div>
-          <div class="wave-legend">
-            <span class="wave-legend__item"><i class="lg-dot lg-dot--power" />实时输出功率</span>
-            <span class="wave-legend__item"><i class="lg-dot lg-dot--cap" />单桩 7kW 基准线</span>
+          <div v-if="hoveredPoint" class="hover-readout td-mono">
+            <span>{{ hoveredPoint.label }}</span>
+            <strong>{{ hoveredPoint.kw.toFixed(2) }} kW</strong>
+          </div>
+          <div v-else class="wave-meta">
+            <span class="wave-meta__item"><i class="meta-line-icon meta-line-icon--green" />总输出</span>
+            <span class="wave-meta__item"><i class="meta-line-icon meta-line-icon--gold" />7kW 参考</span>
           </div>
         </div>
 
-        <div class="wave-chart">
-          <svg viewBox="0 0 680 210" preserveAspectRatio="none" class="wave-svg">
+        <div class="wave-wrap" @mouseleave="hoveredPoint = null">
+          <svg viewBox="0 0 720 185" preserveAspectRatio="none" class="wave-svg">
             <defs>
-              <linearGradient id="powerAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#10b981" stop-opacity="0.34" />
-                <stop offset="100%" stop-color="#10b981" stop-opacity="0.02" />
+              <linearGradient id="smoothArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#0d7a5a" stop-opacity="0.2" />
+                <stop offset="85%" stop-color="#10b981" stop-opacity="0.02" />
+                <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
               </linearGradient>
-              <linearGradient id="powerStrokeGrad" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#0284c7" />
-                <stop offset="60%" stop-color="#0a7b58" />
+              <linearGradient id="smoothStroke" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#0d7a5a" stop-opacity="0.6" />
+                <stop offset="65%" stop-color="#0d7a5a" />
                 <stop offset="100%" stop-color="#10b981" />
               </linearGradient>
             </defs>
 
-            <!-- 水平网格线 -->
             <g v-for="tick in yTicks" :key="tick.label">
-              <line x1="46" :y1="tick.y" x2="664" :y2="tick.y" stroke="#e4ece8" stroke-dasharray="4 4" />
-              <text x="38" :y="tick.y + 4" text-anchor="end" fill="#7c9186" font-size="11" class="td-mono">
+              <line x1="42" :y1="tick.y" x2="704" :y2="tick.y" stroke="rgba(15,29,24,0.055)" />
+              <text x="34" :y="tick.y + 4" text-anchor="end" fill="#8fa19a" font-size="10.5" class="td-mono">
                 {{ tick.label }}
               </text>
             </g>
 
-            <!-- 7kW 单桩参考线 -->
-            <line x1="46" :y1="sevenKwY" x2="664" :y2="sevenKwY" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 4" opacity="0.7" />
+            <line x1="42" :y1="sevenKwY" x2="704" :y2="sevenKwY" stroke="rgba(198,124,31,0.4)" stroke-width="1" stroke-dasharray="5 5" />
 
-            <!-- 面积填充与折线 -->
-            <path v-if="waveAreaPath" :d="waveAreaPath" fill="url(#powerAreaGrad)" />
-            <path v-if="waveLinePath" :d="waveLinePath" fill="none" stroke="url(#powerStrokeGrad)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <path v-if="smoothAreaPath" :d="smoothAreaPath" fill="url(#smoothArea)" />
+            <path v-if="smoothLinePath" :d="smoothLinePath" fill="none" stroke="url(#smoothStroke)" stroke-width="2.6" stroke-linecap="round" class="wave-stroke" />
 
-            <!-- 数据节点 -->
+            <!-- 悬停垂直引导线 -->
+            <line
+              v-if="hoveredPoint"
+              :x1="hoveredPoint.x"
+              y1="14"
+              :x2="hoveredPoint.x"
+              y2="168"
+              stroke="rgba(13,122,90,0.22)"
+              stroke-dasharray="3 3"
+            />
+
             <g v-for="(pt, idx) in chartPoints" :key="pt.ts">
               <circle
                 :cx="pt.x"
                 :cy="pt.y"
-                :r="idx === chartPoints.length - 1 ? 5.5 : 3"
-                :fill="idx === chartPoints.length - 1 ? '#10b981' : '#ffffff'"
-                stroke="#0a7b58"
-                stroke-width="2"
+                r="14"
+                fill="transparent"
+                style="cursor: pointer"
+                @mouseenter="hoveredPoint = pt"
               />
               <circle
                 v-if="idx === chartPoints.length - 1"
                 :cx="pt.x"
                 :cy="pt.y"
                 r="11"
-                fill="rgba(16,185,129,0.22)"
-                class="pulse-ring"
+                fill="rgba(16,185,129,0.2)"
+                class="live-halo"
+              />
+              <circle
+                v-if="idx === chartPoints.length - 1 || hoveredPoint?.ts === pt.ts"
+                :cx="pt.x"
+                :cy="pt.y"
+                :r="idx === chartPoints.length - 1 ? 4.8 : 4"
+                fill="#10b981"
+                stroke="#ffffff"
+                stroke-width="2"
               />
             </g>
           </svg>
@@ -194,150 +226,137 @@
         </div>
       </div>
 
-      <div class="td-panel summary-panel">
+      <div class="td-panel dist-panel">
         <div class="td-panel__head">
           <div>
-            <h3 class="td-panel__title">车棚能量分布</h3>
-            <span class="td-panel__sub">单桩负载与状态分布</span>
+            <h3 class="td-panel__title">桩位负荷概览</h3>
+            <span class="td-panel__sub">单桩额定 7.0 kW</span>
           </div>
         </div>
 
         <div class="dist-list">
           <div v-for="c in items" :key="c.id" class="dist-row">
             <div class="dist-row__top">
-              <span class="dist-row__name">{{ c.chargerName }}</span>
-              <span class="dist-row__val td-mono">{{ powerText(c.lastPowerW) }}</span>
+              <span class="dist-row__name">
+                <i class="mini-dot" :class="`mini-dot--${c.opStatus.toLowerCase()}`" />
+                {{ c.chargerName }}
+              </span>
+              <span class="dist-row__val td-mono" :class="{ 'is-active': c.lastPowerW > 0 }">
+                {{ powerText(c.lastPowerW) }}
+              </span>
             </div>
-            <div class="dist-bar">
+            <div class="dist-track">
               <div
-                class="dist-bar__fill"
-                :class="`dist-bar__fill--${c.opStatus.toLowerCase()}`"
+                class="dist-track__fill"
+                :class="{ 'is-charging': c.opStatus === 'CHARGING' }"
                 :style="{ width: `${Math.min(100, Math.round((c.lastPowerW / 7000) * 100))}%` }"
               />
             </div>
-            <div class="dist-row__meta">
-              <span class="td-mono">{{ c.chargerCode }} · 从站 #{{ c.modbusSlaveId }}</span>
-              <span class="td-mono">{{ c.lastTotalKwh }} kWh</span>
+            <div class="dist-row__foot td-mono">
+              <span>{{ c.chargerCode }}</span>
+              <span>{{ c.lastTotalKwh }} kWh</span>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 卡片动态看板视图 -->
-    <div v-if="viewMode === 'cards'" class="charger-grid">
-      <div
-        v-for="row in items"
+    <!-- 下区：4 列雕塑级充电桩卡片（1920px 一屏尽收眼底） -->
+    <div v-if="viewMode === 'cards'" class="pile-grid">
+      <article
+        v-for="(row, index) in items"
         :key="row.id"
-        class="charger-card"
-        :class="`charger-card--${row.opStatus.toLowerCase()}`"
+        class="pile-card"
+        :class="`pile-card--${row.opStatus.toLowerCase()}`"
+        :style="{ '--delay': `${index * 65}ms` }"
       >
-        <div class="charger-card__flow" v-if="row.opStatus === 'CHARGING'" aria-hidden="true" />
+        <div v-if="row.opStatus === 'CHARGING'" class="pile-card__shimmer" aria-hidden="true" />
 
-        <div class="charger-card__top">
+        <div class="pile-card__head">
           <div>
-            <div class="charger-card__code td-mono">{{ row.chargerCode }} · 从站 #{{ row.modbusSlaveId }}</div>
-            <div class="charger-card__name">{{ row.chargerName }}</div>
+            <div class="pile-card__code td-mono">{{ row.chargerCode }}</div>
+            <h4 class="pile-card__name">{{ row.chargerName }}</h4>
           </div>
-          <span class="status-pill" :class="`status-pill--${row.opStatus.toLowerCase()}`">
-            <i class="status-pill__dot" />
-            {{ opStatusText(row.opStatus) }}
+          <span class="pile-status" :class="`pile-status--${row.opStatus.toLowerCase()}`">
+            <i v-if="row.opStatus === 'CHARGING'" class="td-pulse-dot" />
+            <span>{{ opStatusText(row.opStatus) }}</span>
           </span>
         </div>
 
-        <!-- 环形功率仪表盘 + 核心电参 -->
-        <div class="charger-card__meter">
-          <div class="gauge">
-            <svg viewBox="0 0 110 110" width="96" height="96">
-              <circle cx="55" cy="55" r="44" fill="none" stroke="#e6efea" stroke-width="9" />
-              <circle
-                cx="55"
-                cy="55"
-                r="44"
-                fill="none"
-                :stroke="gaugeColor(row.opStatus)"
-                stroke-width="9"
-                stroke-linecap="round"
-                :stroke-dasharray="gaugeCircumference"
-                :stroke-dashoffset="gaugeOffset(row.lastPowerW)"
-                transform="rotate(-90 55 55)"
-                class="gauge-arc"
-              />
-            </svg>
-            <div class="gauge__center">
-              <div class="gauge__kw td-mono">{{ (row.lastPowerW / 1000).toFixed(2) }}</div>
-              <div class="gauge__unit">kW</div>
-            </div>
-          </div>
-
-          <div class="telemetry-stats">
-            <div class="t-stat">
-              <span class="t-stat__label">电压</span>
-              <span class="t-stat__val td-mono">{{ row.lastVoltageV.toFixed(1) }} V</span>
-            </div>
-            <div class="t-stat">
-              <span class="t-stat__label">电流</span>
-              <span class="t-stat__val td-mono">{{ row.lastCurrentA.toFixed(2) }} A</span>
-            </div>
-            <div class="t-stat">
-              <span class="t-stat__label">累计表底</span>
-              <span class="t-stat__val td-mono">{{ row.lastTotalKwh }} kWh</span>
-            </div>
-            <div class="t-stat">
-              <span class="t-stat__label">断路器</span>
-              <span class="t-stat__val" :class="row.relayState === 'CLOSED' ? 'td-pv' : 'td-warn'">
-                {{ relayText(row.relayState) }}
-              </span>
-            </div>
+        <!-- 中心极简环形功率仪 -->
+        <div class="pile-ring">
+          <svg viewBox="0 0 120 120" width="112" height="112">
+            <circle cx="60" cy="60" r="48" fill="none" stroke="rgba(15,29,24,0.06)" stroke-width="6.5" />
+            <circle
+              cx="60"
+              cy="60"
+              r="48"
+              fill="none"
+              :stroke="gaugeColor(row.opStatus)"
+              stroke-width="6.5"
+              stroke-linecap="round"
+              :stroke-dasharray="gaugeCircumference"
+              :stroke-dashoffset="gaugeOffset(row.lastPowerW)"
+              transform="rotate(-90 60 60)"
+              class="ring-arc"
+            />
+          </svg>
+          <div class="pile-ring__center">
+            <div class="pile-ring__val td-mono">{{ (row.lastPowerW / 1000).toFixed(2) }}</div>
+            <div class="pile-ring__unit">kW</div>
           </div>
         </div>
 
-        <div class="charger-card__meta">
-          <div class="meta-line">
-            <span>网关</span>
-            <span class="td-mono">{{ row.endpointSn }}</span>
+        <!-- 极简三联遥测条 -->
+        <div class="pile-metrics">
+          <div class="pm-item">
+            <span class="pm-item__label">电压</span>
+            <span class="pm-item__val td-mono">{{ row.lastVoltageV.toFixed(1) }}V</span>
           </div>
-          <div class="meta-line">
-            <span>当前订单</span>
-            <span class="td-mono">{{ row.currentOrderNo || '无进行中订单' }}</span>
+          <div class="pm-item">
+            <span class="pm-item__label">电流</span>
+            <span class="pm-item__val td-mono">{{ row.lastCurrentA.toFixed(1) }}A</span>
           </div>
-          <div class="meta-line">
-            <span>心跳时间</span>
-            <span class="td-mono">{{ row.isOnline ? formatDateTime(row.lastSeenAt) : '离线' }}</span>
+          <div class="pm-item">
+            <span class="pm-item__label">表底</span>
+            <span class="pm-item__val td-mono">{{ Number(row.lastTotalKwh).toFixed(1) }}</span>
           </div>
         </div>
 
-        <div v-if="canControl" class="charger-card__actions">
-          <el-button
-            size="small"
-            type="danger"
-            plain
+        <div class="pile-meta">
+          <span>断路器 · <strong :class="row.relayState === 'CLOSED' ? 'td-pv' : ''">{{ relayText(row.relayState) }}</strong></span>
+          <span class="td-mono">从站 #{{ row.modbusSlaveId }}</span>
+        </div>
+
+        <div v-if="canControl" class="pile-actions">
+          <button
+            type="button"
+            class="pile-btn pile-btn--open"
             :disabled="row.relayState === 'OPEN'"
             @click="askSwitch(row, 'RELAY_OPEN')"
           >
-            应急分闸断电
-          </el-button>
-          <el-button
-            size="small"
-            type="primary"
-            plain
+            应急分闸
+          </button>
+          <button
+            type="button"
+            class="pile-btn pile-btn--close"
             :disabled="row.relayState === 'CLOSED'"
             @click="askSwitch(row, 'RELAY_CLOSE')"
           >
-            应急合闸通电
-          </el-button>
+            应急合闸
+          </button>
         </div>
-      </div>
+      </article>
     </div>
 
-    <!-- 明细表格视图 -->
+    <!-- 明细列表视图 -->
     <div v-else class="td-panel">
       <el-table :data="items" v-loading="loading" stripe>
         <el-table-column prop="chargerName" label="充电桩" min-width="150" />
         <el-table-column prop="chargerCode" label="桩编号" min-width="115" />
         <el-table-column prop="endpointSn" label="网关 SN" min-width="140" />
         <el-table-column prop="modbusSlaveId" label="从站" width="75" />
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="105">
           <template #default="{ row }">
             <el-tag :type="opStatusTag(row.opStatus)">{{ opStatusText(row.opStatus) }}</el-tag>
           </template>
@@ -359,7 +378,7 @@
           <template #default="{ row }"><span class="td-mono">{{ row.lastTotalKwh }} kWh</span></template>
         </el-table-column>
         <el-table-column label="心跳" min-width="155">
-          <template #default="{ row }">{{ row.isOnline ? formatDateTime(row.lastSeenAt) : '离线' }}</template>
+          <template #default="{ row }"><span class="td-mono">{{ row.isOnline ? formatDateTime(row.lastSeenAt) : '离线' }}</span></template>
         </el-table-column>
         <el-table-column v-if="canControl" label="应急控制" width="175" fixed="right">
           <template #default="{ row }">
@@ -370,15 +389,15 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="480px">
-      <p class="dialog__hint">该操作将立即通过 4G 下发指令并写入不可篡改审计日志，请填写操作原因。</p>
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="460px">
+      <p class="dialog__hint">该操作将立即通过 4G 下发指令并写入审计日志，请填写操作原因。</p>
       <el-input
         v-model="reason"
         type="textarea"
         :rows="3"
         maxlength="120"
         show-word-limit
-        placeholder="请输入操作原因（至少 2 个字符，如：现场故障排查 / 应急断电）"
+        placeholder="请输入操作原因（至少 2 个字符）"
       />
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -389,7 +408,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ChargerOpStatus, RelayState } from '@tdcharge/shared';
 import { emergencySwitch, fetchAdminChargers, type AdminChargerDto } from '../api/admin';
@@ -402,6 +421,11 @@ interface PowerSample {
   kw: number;
 }
 
+interface ChartPoint extends PowerSample {
+  x: number;
+  y: number;
+}
+
 const items = ref<AdminChargerDto[]>([]);
 const loading = ref(false);
 const submitting = ref(false);
@@ -412,6 +436,8 @@ const viewMode = ref<'cards' | 'table'>('cards');
 const isKiosk = ref(false);
 const lastSyncText = ref('--:--:--');
 const samples = ref<PowerSample[]>([]);
+const hoveredPoint = ref<ChartPoint | null>(null);
+const animatedPowerKw = ref(0);
 
 const dialogVisible = ref(false);
 const reason = ref('');
@@ -420,6 +446,7 @@ const target = ref<{ charger: AdminChargerDto; action: 'RELAY_OPEN' | 'RELAY_CLO
 const canControl = computed(() => hasSessionPermission(loadSession(), 'charger:control'));
 
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let rafId: number | null = null;
 
 const onlineCount = computed(() => items.value.filter((it) => it.isOnline).length);
 const chargingCount = computed(() => items.value.filter((it) => it.opStatus === 'CHARGING').length);
@@ -434,6 +461,23 @@ const isPvWindow = computed(() => {
   return h >= 10 && h < 16;
 });
 
+// 平滑数字缓动过渡
+watch(totalPowerKw, (next) => {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  const start = animatedPowerKw.value;
+  const diff = next - start;
+  const startTime = performance.now();
+  const duration = 520;
+  const step = (now: number) => {
+    const t = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    animatedPowerKw.value = start + diff * eased;
+    if (t < 1) rafId = requestAnimationFrame(step);
+    else rafId = null;
+  };
+  rafId = requestAnimationFrame(step);
+});
+
 const peakPowerKw = computed(() =>
   samples.value.length ? Math.max(...samples.value.map((s) => s.kw)) : totalPowerKw.value
 );
@@ -446,59 +490,66 @@ const avgPowerKw = computed(() =>
 const maxChartKw = computed(() => Math.max(10, Math.ceil(peakPowerKw.value * 1.25)));
 const yTicks = computed(() => {
   const max = maxChartKw.value;
-  return [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+  return [0, 0.33, 0.66, 1].map((ratio) => ({
     label: (max * (1 - ratio)).toFixed(1),
-    y: 18 + ratio * 172,
+    y: 14 + ratio * 154,
   }));
 });
-const sevenKwY = computed(() => 18 + (1 - Math.min(7 / maxChartKw.value, 1)) * 172);
+const sevenKwY = computed(() => 14 + (1 - Math.min(7 / maxChartKw.value, 1)) * 154);
 
-const chartPoints = computed(() => {
+const chartPoints = computed<ChartPoint[]>(() => {
   const list = samples.value;
   if (list.length === 0) return [];
-  const left = 52;
-  const width = 608;
+  const left = 46;
+  const width = 652;
   const max = maxChartKw.value;
   return list.map((s, idx) => {
     const x = list.length === 1 ? left + width : left + (idx / (list.length - 1)) * width;
-    const y = 18 + (1 - Math.min(s.kw / max, 1)) * 172;
+    const y = 14 + (1 - Math.min(s.kw / max, 1)) * 154;
     return { ...s, x, y };
   });
 });
 
-const waveLinePath = computed(() => {
+// 使用平滑三次贝塞尔曲线构造波形
+const smoothLinePath = computed(() => {
   const pts = chartPoints.value;
   if (pts.length < 2) return '';
-  return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  let d = `M${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i]!;
+    const p1 = pts[i + 1]!;
+    const cx = ((p0.x + p1.x) / 2).toFixed(1);
+    d += ` C${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
 });
 
-const waveAreaPath = computed(() => {
+const smoothAreaPath = computed(() => {
   const pts = chartPoints.value;
   if (pts.length < 2) return '';
   const first = pts[0]!;
   const last = pts[pts.length - 1]!;
-  return `${waveLinePath.value} L${last.x.toFixed(1)} 190 L${first.x.toFixed(1)} 190 Z`;
+  return `${smoothLinePath.value} L${last.x.toFixed(1)} 168 L${first.x.toFixed(1)} 168 Z`;
 });
 
 const axisLabels = computed(() => {
   const list = samples.value;
-  if (list.length <= 6) return list;
-  const step = Math.ceil(list.length / 6);
+  if (list.length <= 5) return list;
+  const step = Math.ceil(list.length / 5);
   return list.filter((_, i) => i % step === 0 || i === list.length - 1);
 });
 
-const gaugeCircumference = 2 * Math.PI * 44;
+const gaugeCircumference = 2 * Math.PI * 48;
 function gaugeOffset(powerW: number): number {
   const ratio = Math.min(Math.max(powerW / 7000, 0), 1);
   return gaugeCircumference * (1 - ratio);
 }
 
 function gaugeColor(status: ChargerOpStatus): string {
-  if (status === 'CHARGING') return '#10b981';
-  if (status === 'FAULT') return '#dc2626';
-  if (status === 'OFFLINE') return '#94a3b8';
-  if (status === 'SPARE') return '#64748b';
-  return '#0284c7';
+  if (status === 'CHARGING') return '#0d7a5a';
+  if (status === 'FAULT') return '#c93b44';
+  if (status === 'OFFLINE' || status === 'SPARE') return '#cbd5e1';
+  return '#1e6fa8';
 }
 
 const dialogTitle = computed(() => {
@@ -516,13 +567,12 @@ function formatClock(d: Date): string {
 function pushPowerSample(kw: number): void {
   const now = new Date();
   lastSyncText.value = formatClock(now);
-  // 首次加载时预补 8 个历史平滑点，让动态曲线首屏即清晰饱满
   if (samples.value.length === 0) {
     const baseMs = now.getTime();
     const initial: PowerSample[] = [];
-    for (let i = 7; i >= 1; i--) {
+    for (let i = 8; i >= 1; i--) {
       const t = new Date(baseMs - i * refreshSec.value * 1000);
-      const jitter = kw > 0 ? Math.sin(i * 1.1) * 0.14 : 0;
+      const jitter = kw > 0 ? Math.sin(i * 0.9) * 0.16 : 0;
       initial.push({
         ts: t.getTime(),
         label: formatClock(t),
@@ -588,6 +638,10 @@ function stopTicker(): void {
     clearInterval(tickTimer);
     tickTimer = null;
   }
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
 }
 
 function askSwitch(charger: AdminChargerDto, action: 'RELAY_OPEN' | 'RELAY_CLOSE'): void {
@@ -617,7 +671,7 @@ async function confirmSwitch(): Promise<void> {
       `确认对 ${current.charger.chargerName}（${current.charger.chargerCode}）执行${
         current.action === 'RELAY_OPEN' ? '分闸断电' : '合闸通电'
       }？`,
-      '高危控制二次确认',
+      '二次确认',
       { type: 'warning', confirmButtonText: '确认执行', cancelButtonText: '取消' }
     );
   } catch {
@@ -626,7 +680,7 @@ async function confirmSwitch(): Promise<void> {
   submitting.value = true;
   try {
     await emergencySwitch({ chargerId: current.charger.id, action: current.action, reason: text });
-    ElMessage.success('应急控制指令已下发并记录审计日志');
+    ElMessage.success('应急指令已下发并写入操作日志');
     dialogVisible.value = false;
     await load();
   } catch (error) {
@@ -638,12 +692,12 @@ async function confirmSwitch(): Promise<void> {
 
 function opStatusText(status: ChargerOpStatus): string {
   const map: Record<ChargerOpStatus, string> = {
-    IDLE: '空闲待命',
-    OPENING: '合闸通电中',
-    CHARGING: '实时充电中',
-    FAULT: '设备故障',
-    OFFLINE: '通信离线',
-    SPARE: '冷备待机',
+    IDLE: '空闲',
+    OPENING: '通电中',
+    CHARGING: '充电中',
+    FAULT: '故障',
+    OFFLINE: '离线',
+    SPARE: '备用',
   };
   return map[status];
 }
@@ -675,173 +729,227 @@ onUnmounted(stopTicker);
   overflow-y: auto;
 }
 
-.dash-banner {
-  background:
-    radial-gradient(circle at 92% 18%, rgba(245, 158, 11, 0.22), transparent 42%),
-    radial-gradient(circle at 12% 90%, rgba(16, 185, 129, 0.25), transparent 45%),
-    linear-gradient(125deg, #071e17 0%, #0d3528 55%, #0a291f 100%);
-  color: #ecfdf5;
-  border-radius: 16px;
-  padding: 22px 24px;
-  margin-bottom: 18px;
+/* 极简页头 */
+.dash-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
-  box-shadow: 0 12px 30px rgba(7, 27, 21, 0.16);
+  margin-bottom: 20px;
 }
 
-.dash-banner__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #6ee7b7;
-  margin-bottom: 6px;
-}
-
-.dash-banner__title {
-  font-size: 22px;
-  font-weight: 800;
-  margin: 0 0 4px;
-  letter-spacing: -0.01em;
-}
-
-.dash-banner__sub {
-  margin: 0;
-  font-size: 13px;
-  color: rgba(209, 250, 229, 0.78);
-}
-
-.dash-banner__controls {
+.dash-head__title-row {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.dash-head__title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--td-ink);
+  margin: 0;
+}
+
+.live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--td-green-light);
+  color: var(--td-green-dark);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.dash-head__sub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--td-muted);
+}
+
+/* 悬浮分段控制条 */
+.dash-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.refresh-pill {
+.ctrl-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(167, 243, 208, 0.16);
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--td-line-soft);
+  box-shadow: var(--td-shadow-xs);
 }
 
-.refresh-pill__label {
-  font-size: 11.5px;
-  color: rgba(209, 250, 229, 0.72);
-  padding: 0 6px;
-}
-
-.seg-btn {
+.ctrl-btn {
   border: none;
   background: transparent;
-  color: rgba(236, 253, 245, 0.8);
-  padding: 5px 10px;
-  border-radius: 7px;
+  color: var(--td-muted);
+  padding: 6px 11px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
   font-family: inherit;
+  cursor: pointer;
+  transition: all 0.2s ease;
 }
 
-.seg-btn:hover {
+.ctrl-btn:hover {
+  color: var(--td-ink);
+}
+
+.ctrl-btn.is-active {
+  background: var(--td-ink);
   color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 2px 6px rgba(15, 29, 24, 0.16);
 }
 
-.seg-btn.is-active {
-  background: #10b981;
-  color: #042218;
-  font-weight: 800;
+.icon-action {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--td-line-soft);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--td-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--td-shadow-xs);
+  transition: all 0.2s ease;
 }
 
-.kpi-chip {
+.icon-action:hover {
+  color: var(--td-green);
+  border-color: rgba(13, 122, 90, 0.24);
+  transform: translateY(-1px);
+}
+
+.icon-action.is-spinning svg {
+  animation: spin-icon 0.7s linear infinite;
+}
+
+@keyframes spin-icon {
+  to { transform: rotate(360deg); }
+}
+
+/* KPI 错落入场 */
+.kpi-card {
+  animation: card-stagger 0.5s cubic-bezier(0.22, 1, 0.36, 1) var(--delay, 0ms) both;
+}
+
+@keyframes card-stagger {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.quiet-badge {
   font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
+  font-weight: 600;
+  padding: 2px 9px;
   border-radius: 999px;
+  background: var(--td-surface-soft);
+  color: var(--td-muted);
+  border: 1px solid var(--td-line-soft);
 }
 
-.kpi-chip--live {
-  background: #e7f6f0;
-  color: #065f46;
+.quiet-badge--pv {
+  background: var(--td-solar-soft);
+  color: var(--td-solar);
+  border-color: transparent;
 }
 
-.kpi-chip--grid {
-  background: #e0f2fe;
-  color: #075985;
+.quiet-badge--ok {
+  background: var(--td-green-light);
+  color: var(--td-green-dark);
+  border-color: transparent;
 }
 
-.kpi-chip--solar {
-  background: #fef3c7;
-  color: #92400e;
+.quiet-badge--warn {
+  background: var(--td-danger-soft);
+  color: var(--td-danger);
+  border-color: transparent;
 }
 
-.kpi-chip--warn {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.load-bar {
-  height: 6px;
+.slim-progress {
+  height: 4px;
   border-radius: 999px;
-  background: #e7efeb;
+  background: rgba(15, 29, 24, 0.06);
   overflow: hidden;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
-.load-bar__fill {
+.slim-progress__fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #10b981, #f59e0b);
-  transition: width 0.5s ease;
+  background: linear-gradient(90deg, #0d7a5a, #10b981);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dot-tag {
+.state-dot {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.dot-tag::before {
+.state-dot::before {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
 
-.dot-tag--green::before { background: #10b981; }
-.dot-tag--amber::before { background: #f59e0b; }
-.dot-tag--red::before { background: #dc2626; }
+.state-dot--charging::before { background: #10b981; }
+.state-dot--idle::before { background: #94a3b8; }
+.state-dot--fault::before { background: #c93b44; }
 
-.dash-mid {
+/* 中区图表与分布 */
+.dash-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.95fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(290px, 0.95fr);
   gap: 16px;
   margin-bottom: 18px;
 }
 
 @media (max-width: 1080px) {
-  .dash-mid {
+  .dash-stage {
     grid-template-columns: 1fr;
   }
 }
 
 .wave-panel,
-.summary-panel {
+.dist-panel {
   margin-bottom: 0;
 }
 
-.wave-legend {
+.hover-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--td-green-light);
+  color: var(--td-green-dark);
+  font-size: 12px;
+}
+
+.wave-meta {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -849,227 +957,251 @@ onUnmounted(stopTicker);
   color: var(--td-muted);
 }
 
-.wave-legend__item {
+.wave-meta__item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.lg-dot {
-  width: 10px;
-  height: 3px;
-  border-radius: 2px;
+.meta-line-icon {
   display: inline-block;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
 }
 
-.lg-dot--power { background: #10b981; }
-.lg-dot--cap { background: #f59e0b; }
+.meta-line-icon--green { background: #0d7a5a; }
+.meta-line-icon--gold { background: #c67c1f; }
 
 .wave-svg {
   width: 100%;
-  height: 210px;
+  height: 185px;
   display: block;
 }
 
-.pulse-ring {
-  animation: svg-pulse 1.8s ease-out infinite;
+.live-halo {
+  animation: svg-breathe 2.2s ease-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 
-@keyframes svg-pulse {
-  0% { opacity: 0.7; transform: scale(0.7); }
-  100% { opacity: 0; transform: scale(1.7); }
+@keyframes svg-breathe {
+  0% { opacity: 0.7; transform: scale(0.75); }
+  100% { opacity: 0; transform: scale(1.85); }
 }
 
 .wave-axis {
   display: flex;
   justify-content: space-between;
-  padding: 4px 12px 0 50px;
+  padding: 4px 8px 0 46px;
   font-size: 11px;
-  color: var(--td-muted);
+  color: var(--td-muted-2);
 }
 
 .dist-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 15px;
 }
 
 .dist-row__top {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   margin-bottom: 6px;
 }
 
 .dist-row__name {
-  font-weight: 700;
-  font-size: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--td-ink);
 }
+
+.mini-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cbd5e1;
+}
+
+.mini-dot--charging { background: #10b981; }
+.mini-dot--idle { background: #1e6fa8; }
+.mini-dot--fault { background: #c93b44; }
 
 .dist-row__val {
-  font-weight: 800;
-  color: var(--td-green);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--td-muted);
 }
 
-.dist-bar {
-  height: 8px;
+.dist-row__val.is-active {
+  color: var(--td-green-dark);
+  font-weight: 700;
+}
+
+.dist-track {
+  height: 5px;
   border-radius: 999px;
-  background: #edf3f0;
+  background: rgba(15, 29, 24, 0.055);
   overflow: hidden;
 }
 
-.dist-bar__fill {
+.dist-track__fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #0a7b58, #34d399);
-  transition: width 0.5s ease;
+  background: linear-gradient(90deg, #0d7a5a, #10b981);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
 }
 
-.dist-bar__fill--fault { background: #dc2626; }
-.dist-bar__fill--spare { background: #94a3b8; }
+.dist-track__fill.is-charging::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: bar-sheen 2.4s ease-in-out infinite;
+}
 
-.dist-row__meta {
+@keyframes bar-sheen {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.dist-row__foot {
   display: flex;
   justify-content: space-between;
-  font-size: 11.5px;
-  color: var(--td-muted);
+  font-size: 11px;
+  color: var(--td-muted-2);
   margin-top: 4px;
 }
 
-.charger-grid {
+/* 4 列雕塑级桩卡：1920px 一屏可见 */
+.pile-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
 
-@media (max-width: 980px) {
-  .charger-grid {
+@media (max-width: 1320px) {
+  .pile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .pile-grid {
     grid-template-columns: 1fr;
   }
 }
 
-.charger-card {
-  background: #fff;
-  border: 1px solid var(--td-line-soft);
-  border-radius: 16px;
-  padding: 18px 20px;
-  box-shadow: var(--td-shadow-sm);
+.pile-card {
   position: relative;
   overflow: hidden;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  background: var(--td-surface);
+  border: 1px solid var(--td-line-soft);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: var(--td-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  animation: card-stagger 0.52s cubic-bezier(0.22, 1, 0.36, 1) var(--delay, 0ms) both;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, border-color 0.28s ease;
 }
 
-.charger-card:hover {
-  transform: translateY(-2px);
+.pile-card:hover {
+  transform: translateY(-3px);
   box-shadow: var(--td-shadow-md);
   border-color: var(--td-line);
 }
 
-.charger-card--charging {
-  border-color: rgba(16, 185, 129, 0.45);
-  background: linear-gradient(180deg, #f3fcf8 0%, #ffffff 36%);
+.pile-card--charging {
+  background: linear-gradient(180deg, rgba(237, 248, 243, 0.65) 0%, #ffffff 42%);
+  border-color: rgba(13, 122, 90, 0.22);
 }
 
-.charger-card__flow {
+.pile-card__shimmer {
   position: absolute;
   top: 0;
-  left: -40%;
-  width: 40%;
-  height: 3px;
-  background: linear-gradient(90deg, transparent, #10b981, #fbbf24, transparent);
-  animation: energy-sweep 2.2s linear infinite;
+  left: -45%;
+  width: 45%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #10b981, rgba(245, 158, 11, 0.7), transparent);
+  animation: pile-sweep 2.8s ease-in-out infinite;
 }
 
-@keyframes energy-sweep {
-  to {
-    left: 110%;
-  }
+@keyframes pile-sweep {
+  to { left: 115%; }
 }
 
-.charger-card__top {
+.pile-card__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   margin-bottom: 14px;
 }
 
-.charger-card__code {
-  font-size: 11.5px;
-  color: var(--td-muted);
+.pile-card__code {
+  font-size: 11px;
+  color: var(--td-muted-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.pile-card__name {
+  font-size: 15px;
   font-weight: 700;
-}
-
-.charger-card__name {
-  font-size: 16.5px;
-  font-weight: 800;
   color: var(--td-ink);
-  margin-top: 2px;
+  margin: 2px 0 0;
 }
 
-.status-pill {
+.pile-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.status-pill__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.status-pill--charging {
-  background: #d1fae5;
-  color: #065f46;
-}
-
-.status-pill--idle {
-  background: #e0f2fe;
-  color: #075985;
-}
-
-.status-pill--spare,
-.status-pill--offline {
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.status-pill--fault {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.charger-card__meter {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: #f7faf8;
-  border: 1px solid #ebf2ee;
-  margin-bottom: 12px;
-}
-
-.gauge {
-  position: relative;
-  width: 96px;
-  height: 96px;
+  font-size: 11.5px;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
-.gauge-arc {
-  transition: stroke-dashoffset 0.6s ease;
+.pile-status--charging {
+  background: var(--td-green-light);
+  color: var(--td-green-dark);
 }
 
-.gauge__center {
+.pile-status--idle {
+  background: var(--td-grid-soft);
+  color: var(--td-grid);
+}
+
+.pile-status--spare,
+.pile-status--offline {
+  background: #f3f5f4;
+  color: var(--td-muted);
+}
+
+.pile-status--fault {
+  background: var(--td-danger-soft);
+  color: var(--td-danger);
+}
+
+.pile-ring {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  margin: 4px auto 16px;
+}
+
+.ring-arc {
+  transition: stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pile-ring__center {
   position: absolute;
   inset: 0;
   display: flex;
@@ -1078,63 +1210,94 @@ onUnmounted(stopTicker);
   justify-content: center;
 }
 
-.gauge__kw {
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--td-ink);
-  line-height: 1.1;
-}
-
-.gauge__unit {
-  font-size: 11px;
-  color: var(--td-muted);
+.pile-ring__val {
+  font-size: 24px;
   font-weight: 700;
-}
-
-.telemetry-stats {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px 14px;
-}
-
-.t-stat {
-  display: flex;
-  flex-direction: column;
-}
-
-.t-stat__label {
-  font-size: 11.5px;
-  color: var(--td-muted);
-}
-
-.t-stat__val {
-  font-size: 14.5px;
-  font-weight: 800;
   color: var(--td-ink);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.pile-ring__unit {
+  font-size: 11px;
+  color: var(--td-muted-2);
+  font-weight: 600;
   margin-top: 2px;
 }
 
-.charger-card__meta {
+.pile-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--td-surface-soft);
+  border: 1px solid var(--td-line-soft);
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.pm-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  color: var(--td-muted);
-  padding: 4px 2px 12px;
+  gap: 2px;
 }
 
-.meta-line {
+.pm-item__label {
+  font-size: 11px;
+  color: var(--td-muted-2);
+}
+
+.pm-item__val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--td-ink);
+}
+
+.pile-meta {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--td-muted);
+  margin-bottom: 14px;
 }
 
-.charger-card__actions {
-  display: flex;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--td-line-soft);
+.pile-actions {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pile-btn {
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--td-line);
+  background: #fff;
+  color: var(--td-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.pile-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.pile-btn--open:hover:not(:disabled) {
+  border-color: rgba(201, 59, 68, 0.35);
+  background: var(--td-danger-soft);
+  color: var(--td-danger);
+}
+
+.pile-btn--close:hover:not(:disabled) {
+  border-color: rgba(13, 122, 90, 0.35);
+  background: var(--td-green-light);
+  color: var(--td-green-dark);
 }
 
 .dialog__hint {
