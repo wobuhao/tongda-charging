@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import mqtt from 'mqtt';
 import { GUARDIAN_TICK_INTERVAL_MS, MqttTopics } from '@tdcharge/shared';
 import { buildServer } from './app.js';
+import { createMysqlDb, type MysqlDbHandle } from './db/client.js';
 import { DriverRegistry } from './iot/index.js';
 import { AdminService } from './modules/admin/admin-service.js';
 import { createJwtPrincipalResolver } from './modules/auth/jwt.js';
@@ -9,8 +10,10 @@ import { MonthlyReportExportService } from './modules/report/export-service.js';
 import { TariffService } from './modules/tariff/tariff-service.js';
 import { WhitelistService } from './modules/whitelist/whitelist-service.js';
 import { OrderLifecycleService } from './order/order-lifecycle.js';
+import { DrizzleMysqlTongdaStore } from './runtime/drizzle-store.js';
 import { InMemoryTongdaStore } from './runtime/in-memory-store.js';
 import { IotRuntimeBridge } from './runtime/iot-bridge.js';
+import type { TongdaRuntimeStore } from './runtime/store-port.js';
 import { WechatPayV3Provider } from './wechat/apiv3-provider.js';
 import { WechatPayMockProvider, type IWechatPayProvider } from './wechat/pay-provider.js';
 
@@ -30,12 +33,30 @@ function createPayProviderFromEnv(): IWechatPayProvider {
   return new WechatPayMockProvider();
 }
 
+async function createRuntimeStoreFromEnv(): Promise<{
+  store: TongdaRuntimeStore;
+  dbHandle: MysqlDbHandle | null;
+}> {
+  const driver = process.env.STORE_DRIVER ?? (process.env.NODE_ENV === 'production' ? 'mysql' : 'memory');
+  if (driver === 'mysql') {
+    const dbUrl = process.env.DATABASE_URL;
+    if (!dbUrl) {
+      throw new Error('STORE_DRIVER=mysql 时必须配置 DATABASE_URL');
+    }
+    const dbHandle = createMysqlDb(dbUrl);
+    const store = new DrizzleMysqlTongdaStore(dbHandle.db);
+    await store.seedIfEmpty();
+    return { store, dbHandle };
+  }
+  return { store: new InMemoryTongdaStore().seedTongdaDefaults(), dbHandle: null };
+}
+
 async function main() {
   const port = Number(process.env.PORT ?? 3000);
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-jwt-secret-change-me';
   const brokerUrl = process.env.MQTT_BROKER_URL ?? 'mqtt://127.0.0.1:1883';
 
-  const store = new InMemoryTongdaStore().seedTongdaDefaults();
+  const { store, dbHandle } = await createRuntimeStoreFromEnv();
   const drivers = DriverRegistry.withDefaults();
   const payProvider = createPayProviderFromEnv();
 
@@ -89,6 +110,7 @@ async function main() {
     clearInterval(guardianTimer);
     mqttClient.end(true);
     await app.close();
+    if (dbHandle) await dbHandle.close();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown());

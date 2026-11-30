@@ -25,9 +25,9 @@ import type {
 } from '../modules/whitelist/whitelist-service.js';
 import type {
   ChargerStateRecord,
-  OrderLifecycleRepository,
   OrderRecord,
 } from '../order/order-lifecycle.js';
+import type { IotChargerSnapshot, OrderGuardianMeta, TongdaRuntimeStore } from './store-port.js';
 
 export const DEFAULT_TONGDA_TARIFF_SLOTS: TariffSlot[] = [
   { code: 'PV', label: '光伏绿电优惠', start: '10:00', end: '16:00', priceFen: 50 },
@@ -43,25 +43,12 @@ interface ChargerRow extends ChargerStateRecord {
   lastCurrentA: number;
 }
 
-interface OrderGuardianMeta {
-  loadDetected: boolean;
-  lowPowerSinceMs: number | null;
-}
-
 /**
  * 统一内存态运行时仓储（完整实现全部 6 个领域仓储契约）：
  * 用于本地零外部依赖联调、CI 与实验室 T1–T6 全链路仿真演练；
  * 生产环境可替换为同接口的 Drizzle MySQL 8.0 仓储实现。
  */
-export class InMemoryTongdaStore
-  implements
-    AdminRepository,
-    WhitelistRepository,
-    TariffRepository,
-    ReportRepository,
-    OrderLifecycleRepository,
-    EmployeeOrderStore
-{
+export class InMemoryTongdaStore implements TongdaRuntimeStore {
   readonly chargers = new Map<number, ChargerRow>();
   readonly employees = new Map<string, EmployeeRecord>();
   readonly tariffVersions: TariffConfigRecord[] = [];
@@ -164,14 +151,22 @@ export class InMemoryTongdaStore
     return this;
   }
 
-  findChargerByEndpointSlave(endpointSn: string, slaveId: number): ChargerRow | null {
+  async getIotCharger(chargerId: number): Promise<IotChargerSnapshot | null> {
+    const c = this.chargers.get(chargerId);
+    return c ? { ...c } : null;
+  }
+
+  async findIotChargerByEndpointSlave(
+    endpointSn: string,
+    slaveId: number
+  ): Promise<IotChargerSnapshot | null> {
     for (const c of this.chargers.values()) {
-      if (c.endpointSn === endpointSn && c.modbusSlaveId === slaveId) return c;
+      if (c.endpointSn === endpointSn && c.modbusSlaveId === slaveId) return { ...c };
     }
     return null;
   }
 
-  updateChargerTelemetry(params: {
+  async updateChargerTelemetry(params: {
     chargerId: number;
     relayState: 'OPEN' | 'CLOSED';
     totalKwh: string;
@@ -179,7 +174,7 @@ export class InMemoryTongdaStore
     voltageV: number;
     currentA: number;
     seenAtMs: number;
-  }): void {
+  }): Promise<void> {
     const c = this.chargers.get(params.chargerId);
     if (!c) return;
     c.relayState = params.relayState;
@@ -193,25 +188,25 @@ export class InMemoryTongdaStore
     }
   }
 
-  appendSnapshot(orderNo: string, snapshot: RawMeterSnapshot): void {
+  async appendSnapshot(orderNo: string, snapshot: RawMeterSnapshot): Promise<void> {
     const list = this.snapshots.get(orderNo) ?? [];
     list.push(snapshot);
     this.snapshots.set(orderNo, list);
   }
 
-  getGuardianMeta(orderNo: string): OrderGuardianMeta {
+  async getGuardianMeta(orderNo: string): Promise<OrderGuardianMeta> {
     return this.orderGuardianMeta.get(orderNo) ?? { loadDetected: false, lowPowerSinceMs: null };
   }
 
-  setGuardianMeta(orderNo: string, meta: OrderGuardianMeta): void {
+  async setGuardianMeta(orderNo: string, meta: OrderGuardianMeta): Promise<void> {
     this.orderGuardianMeta.set(orderNo, meta);
   }
 
-  listChargingOrders(): OrderRecord[] {
+  async listChargingOrders(): Promise<OrderRecord[]> {
     return [...this.orders.values()].filter((o) => o.status === 'CHARGING');
   }
 
-  listPaidOpeningOrders(): OrderRecord[] {
+  async listPaidOpeningOrders(): Promise<OrderRecord[]> {
     return [...this.orders.values()].filter((o) => o.status === 'PAID_OPENING');
   }
 
@@ -243,9 +238,9 @@ export class InMemoryTongdaStore
     return [...this.chargers.values()].map((c) => this.toAdminChargerDto(c));
   }
 
-  async getCharger(chargerId: number): Promise<AdminChargerMonitorDto & ChargerStateRecord> {
+  async getCharger(chargerId: number): Promise<(AdminChargerMonitorDto & ChargerStateRecord) | null> {
     const c = this.chargers.get(chargerId);
-    if (!c) return null as unknown as AdminChargerMonitorDto & ChargerStateRecord;
+    if (!c) return null;
     return {
       ...this.toAdminChargerDto(c),
       chargerId: c.chargerId,
