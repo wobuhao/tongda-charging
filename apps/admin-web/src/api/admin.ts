@@ -18,6 +18,7 @@ import {
   adminWhitelistImportPath,
   adminWhitelistItemPath,
   adminWhitelistPath,
+  adminWhitelistTemplatePath,
   visitorAuthPath,
   type AdminAccountDto,
   type AdminPermission,
@@ -171,6 +172,10 @@ export function importWhitelist(fileName: string, content: string): Promise<Whit
     method: 'POST',
     body: { fileName, content },
   });
+}
+
+export function downloadWhitelistTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Promise<Blob> {
+  return httpDownload(adminWhitelistTemplatePath(format));
 }
 
 // ---------------------------------------------------------------------------

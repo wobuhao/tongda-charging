@@ -4,7 +4,11 @@ import { EMPLOYEE_STATUSES, UpsertEmployeeRequestSchema } from '@tdcharge/shared
 import type { AdminRepository } from '../admin/admin-service.js';
 import { assertPermission, type PermissionChecker, type PrincipalResolver } from '../auth/rbac.js';
 import { parseWith } from '../http.js';
-import type { WhitelistService } from './whitelist-service.js';
+import {
+  buildWhitelistTemplateCsv,
+  buildWhitelistTemplateXlsx,
+  type WhitelistService,
+} from './whitelist-service.js';
 
 const ListQuerySchema = z.object({
   keyword: z.string().trim().max(64).optional(),
@@ -108,6 +112,24 @@ export function registerWhitelistRoutes(app: FastifyInstance, deps: WhitelistRou
       clientIp: request.ip,
     });
     return { empNo, status: 'DISABLED' };
+  });
+
+  app.get('/api/v1/admin/whitelist/template.xlsx', async (request, reply) => {
+    await assertPermission(deps.resolvePrincipal(request), 'whitelist:manage', deps.checkPermission);
+    const bytes = buildWhitelistTemplateXlsx();
+    return reply
+      .header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('content-disposition', 'attachment; filename="whitelist-import-template.xlsx"')
+      .send(Buffer.from(bytes));
+  });
+
+  app.get('/api/v1/admin/whitelist/template.csv', async (request, reply) => {
+    await assertPermission(deps.resolvePrincipal(request), 'whitelist:manage', deps.checkPermission);
+    const csv = buildWhitelistTemplateCsv();
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="whitelist-import-template.csv"')
+      .send(csv);
   });
 
   app.post('/api/v1/admin/whitelist/import', async (request) => {

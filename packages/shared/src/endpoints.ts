@@ -33,6 +33,10 @@ export function adminWhitelistImportPath(): string {
   return `${API_V1_PREFIX}/admin/whitelist/import`;
 }
 
+export function adminWhitelistTemplatePath(format: 'xlsx' | 'csv' = 'xlsx'): string {
+  return `${API_V1_PREFIX}/admin/whitelist/template.${format}`;
+}
+
 export function adminTariffPath(): string {
   return `${API_V1_PREFIX}/admin/tariff`;
 }

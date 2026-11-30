@@ -16,6 +16,15 @@
         <el-upload :show-file-list="false" :auto-upload="false" accept=".csv,.xlsx" :on-change="onFileChange">
           <el-button>批量导入</el-button>
         </el-upload>
+        <el-dropdown split-button type="primary" plain :disabled="downloadingTpl" @click="downloadTemplate('xlsx')" @command="downloadTemplate">
+          下载导入模板
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="xlsx">下载 Excel 模板（.xlsx）</el-dropdown-item>
+              <el-dropdown-item command="csv">下载 CSV 模板（.csv）</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
       <el-table :data="items" v-loading="loading" stripe>
@@ -84,6 +93,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   createEmployee,
   disableEmployee,
+  downloadWhitelistTemplate,
   fetchWhitelist,
   importWhitelist,
   updateEmployee,
@@ -94,6 +104,7 @@ import type { EmployeeRole, EmployeeStatus, UpsertEmployeeRequest } from '@tdcha
 const items = ref<EmployeeRecordDto[]>([]);
 const loading = ref(false);
 const saving = ref(false);
+const downloadingTpl = ref(false);
 
 const query = reactive<{ keyword: string; status: EmployeeStatus | '' }>({ keyword: '', status: '' });
 
@@ -187,6 +198,27 @@ async function askDisable(row: EmployeeRecordDto): Promise<void> {
   }
 }
 
+async function downloadTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Promise<void> {
+  if (downloadingTpl.value) return;
+  downloadingTpl.value = true;
+  try {
+    const blob = await downloadWhitelistTemplate(format);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `通达员工白名单导入模板.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    ElMessage.success(`已下载 ${format.toUpperCase()} 导入模板（含示例行，填写后直接点「批量导入」即可）`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '模板下载失败');
+  } finally {
+    downloadingTpl.value = false;
+  }
+}
+
 async function onFileChange(uploadFile: { name: string; raw?: File }): Promise<void> {
   const file = uploadFile.raw;
   if (!file) return;
@@ -194,7 +226,19 @@ async function onFileChange(uploadFile: { name: string; raw?: File }): Promise<v
   const content = isXlsx ? await readAsBase64(file) : await file.text();
   try {
     const result = await importWhitelist(uploadFile.name, content);
-    ElMessage.success(`导入完成：共 ${result.total} 行，成功 ${result.accepted} 条，拒绝 ${result.rejected.length} 条`);
+    if (result.rejected.length > 0) {
+      const reasons = result.rejected
+        .slice(0, 5)
+        .map((r) => `第 ${r.row} 行（${r.empNo || '空工号'}）：${r.reason}`)
+        .join('\n');
+      await ElMessageBox.alert(
+        `共 ${result.total} 行，成功导入 ${result.accepted} 条，跳过 ${result.rejected.length} 条：\n${reasons}`,
+        '批量导入完成（存在部分跳过）',
+        { type: 'warning' }
+      );
+    } else {
+      ElMessage.success(`导入完成：共 ${result.total} 行，全部成功导入 ${result.accepted} 条`);
+    }
     await load();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '导入失败');

@@ -1,7 +1,7 @@
 import { UpsertEmployeeRequestSchema, type EmployeeRole, type EmployeeStatus, type UpsertEmployeeRequest } from '@tdcharge/shared';
 import { HttpError } from '../auth/rbac.js';
-import { parseCsv } from '../../lib/csv.js';
-import { readXlsxFirstSheet } from '../../lib/xlsx-lite.js';
+import { parseCsv, toCsv } from '../../lib/csv.js';
+import { buildXlsx, readXlsxFirstSheet } from '../../lib/xlsx-lite.js';
 
 export interface EmployeeRecord {
   id: number;
@@ -59,7 +59,40 @@ const HEADER_ALIASES: Record<string, string[]> = {
   role: ['角色', 'role'],
 };
 
-const DEFAULT_ORDER = ['empNo', 'empName', 'phone', 'deptName', 'plateNo', 'role'] as const;
+const ROLE_ALIASES: Record<string, EmployeeRole> = {
+  员工: 'EMPLOYEE',
+  内部员工: 'EMPLOYEE',
+  EMPLOYEE: 'EMPLOYEE',
+  管理员: 'ADMIN',
+  园区管理员: 'ADMIN',
+  ADMIN: 'ADMIN',
+  财务: 'FINANCE',
+  财务专员: 'FINANCE',
+  FINANCE: 'FINANCE',
+  运维: 'OPERATOR',
+  现场运维: 'OPERATOR',
+  OPERATOR: 'OPERATOR',
+  访客: 'VISITOR',
+  外来访客: 'VISITOR',
+  VISITOR: 'VISITOR',
+};
+
+const TEMPLATE_HEADERS = ['工号', '姓名', '手机号', '部门', '车牌号', '角色'];
+const TEMPLATE_SAMPLE_ROWS: string[][] = [
+  ['TD101', '赵明', '13800138101', '生产部', '川AD20261', 'EMPLOYEE'],
+  ['TD102', '钱芳', '13800138102', '财务部', '', 'FINANCE'],
+];
+
+export function buildWhitelistTemplateXlsx(): Uint8Array {
+  return buildXlsx({
+    name: '员工白名单导入模板',
+    rows: [TEMPLATE_HEADERS, ...TEMPLATE_SAMPLE_ROWS],
+  });
+}
+
+export function buildWhitelistTemplateCsv(): string {
+  return toCsv([TEMPLATE_HEADERS, ...TEMPLATE_SAMPLE_ROWS]);
+}
 
 function isBlankRow(row: string[]): boolean {
   return row.every((cell) => cell.trim() === '');
@@ -116,7 +149,8 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
     const phone = pick('phone', 2);
     const deptName = pick('deptName', 3);
     const plateNo = pick('plateNo', 4);
-    const role = pick('role', 5).toUpperCase();
+    const rawRole = pick('role', 5);
+    const normalizedRole = rawRole ? (ROLE_ALIASES[rawRole] ?? ROLE_ALIASES[rawRole.toUpperCase()] ?? rawRole.toUpperCase()) : '';
 
     const parsed = UpsertEmployeeRequestSchema.safeParse({
       empNo,
@@ -124,7 +158,7 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
       phone,
       deptName,
       plateNo: plateNo === '' ? null : plateNo,
-      role: role === '' ? undefined : role,
+      role: normalizedRole === '' ? undefined : normalizedRole,
     });
     if (!parsed.success) {
       const detail = parsed.error.issues.map((issue) => issue.message).join('; ');
