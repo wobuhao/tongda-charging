@@ -7,11 +7,13 @@ import {
   type AdminPermission,
   type AuditLogDto,
   type CreateVisitorPassRequest,
+  type DepartmentDto,
   type EmployeeRole,
   type RolePermissionDto,
   type TariffSlot,
   type UpdateRolePermissionsRequest,
   type UpsertAdminAccountRequest,
+  type UpsertDepartmentRequest,
   type UpsertEmployeeRequest,
   type VisitorPassDto,
   type VisitorPolicyDto,
@@ -26,10 +28,12 @@ import { hashPassword } from '../modules/auth/password.js';
 import { HttpError } from '../modules/auth/rbac.js';
 import type { EmployeeOrderStore } from '../modules/employee/routes.js';
 import {
+  DEFAULT_DEPARTMENTS,
   DEFAULT_ROLE_META,
   DEFAULT_VISITOR_POLICY,
   type AdminAccountWithHash,
   type AuditLogFilter,
+  type DepartmentFilter,
   type VisitorPassFilter,
 } from '../modules/platform/platform-repository.js';
 import type {
@@ -81,11 +85,13 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
   private readonly adminAccounts = new Map<string, AdminAccountWithHash>();
   private visitorPolicy: VisitorPolicyDto = { ...DEFAULT_VISITOR_POLICY, allowedChargerCodes: [...DEFAULT_VISITOR_POLICY.allowedChargerCodes] };
   private readonly visitorPasses = new Map<string, VisitorPassDto>();
+  private readonly departments = new Map<number, Omit<DepartmentDto, 'employeeCount'>>();
 
   private nextEmployeeId = 1;
   private nextAuditId = 1;
   private nextAdminAccountId = 1;
   private nextVisitorPassId = 1;
+  private nextDepartmentId = 1;
 
   constructor(private readonly now: () => number = () => Date.now()) {
     this.initPlatformDefaults();
@@ -114,6 +120,21 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
       lastLoginAt: null,
       createdAt: nowIso,
     });
+    for (const d of DEFAULT_DEPARTMENTS) {
+      const id = this.nextDepartmentId++;
+      this.departments.set(id, {
+        id,
+        deptCode: d.deptCode,
+        deptName: d.deptName,
+        leaderName: d.leaderName,
+        phone: d.phone,
+        sortOrder: d.sortOrder,
+        status: 'ACTIVE',
+        remark: d.remark,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
   }
 
   /** 预置通达集团 3 台装机 + 1 台冷备件、默认光伏分时电价与管理员/测试员工 */
@@ -901,5 +922,94 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
     if (!found) throw new HttpError(404, `未找到访客通行码: ${passCode}`);
     found.status = 'REVOKED';
     return { ...found };
+  }
+
+  private countEmployeesByDept(deptName: string): number {
+    let count = 0;
+    for (const emp of this.employees.values()) {
+      if (emp.deptName === deptName) count += 1;
+    }
+    return count;
+  }
+
+  async listDepartments(filter: DepartmentFilter = {}): Promise<DepartmentDto[]> {
+    const kw = filter.keyword?.trim().toLowerCase();
+    return [...this.departments.values()]
+      .filter((d) => {
+        if (filter.status && d.status !== filter.status) return false;
+        if (kw) {
+          return (
+            d.deptCode.toLowerCase().includes(kw) ||
+            d.deptName.toLowerCase().includes(kw) ||
+            d.leaderName.toLowerCase().includes(kw)
+          );
+        }
+        return true;
+      })
+      .map((d) => ({ ...d, employeeCount: this.countEmployeesByDept(d.deptName) }))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  }
+
+  async createDepartment(input: UpsertDepartmentRequest): Promise<DepartmentDto> {
+    for (const d of this.departments.values()) {
+      if (d.deptCode === input.deptCode) throw new HttpError(409, `部门编码已存在: ${input.deptCode}`);
+      if (d.deptName === input.deptName) throw new HttpError(409, `部门名称已存在: ${input.deptName}`);
+    }
+    const nowIso = new Date(this.now()).toISOString();
+    const id = this.nextDepartmentId++;
+    const created: Omit<DepartmentDto, 'employeeCount'> = {
+      id,
+      deptCode: input.deptCode,
+      deptName: input.deptName,
+      leaderName: input.leaderName ?? '',
+      phone: input.phone?.trim() || null,
+      sortOrder: input.sortOrder ?? 10,
+      status: input.status ?? 'ACTIVE',
+      remark: input.remark ?? '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.departments.set(id, created);
+    return { ...created, employeeCount: this.countEmployeesByDept(created.deptName) };
+  }
+
+  async updateDepartment(id: number, input: UpsertDepartmentRequest): Promise<DepartmentDto> {
+    const existing = this.departments.get(id);
+    if (!existing) throw new HttpError(404, `未找到部门: ${id}`);
+    for (const d of this.departments.values()) {
+      if (d.id === id) continue;
+      if (d.deptCode === input.deptCode) throw new HttpError(409, `部门编码已存在: ${input.deptCode}`);
+      if (d.deptName === input.deptName) throw new HttpError(409, `部门名称已存在: ${input.deptName}`);
+    }
+    const oldName = existing.deptName;
+    const nowIso = new Date(this.now()).toISOString();
+    const next: Omit<DepartmentDto, 'employeeCount'> = {
+      ...existing,
+      deptCode: input.deptCode,
+      deptName: input.deptName,
+      leaderName: input.leaderName ?? '',
+      phone: input.phone?.trim() || null,
+      sortOrder: input.sortOrder ?? existing.sortOrder,
+      status: input.status ?? existing.status,
+      remark: input.remark ?? '',
+      updatedAt: nowIso,
+    };
+    this.departments.set(id, next);
+    if (oldName !== next.deptName) {
+      for (const emp of this.employees.values()) {
+        if (emp.deptName === oldName) emp.deptName = next.deptName;
+      }
+    }
+    return { ...next, employeeCount: this.countEmployeesByDept(next.deptName) };
+  }
+
+  async deleteDepartment(id: number): Promise<void> {
+    const existing = this.departments.get(id);
+    if (!existing) throw new HttpError(404, `未找到部门: ${id}`);
+    const empCount = this.countEmployeesByDept(existing.deptName);
+    if (empCount > 0) {
+      throw new HttpError(409, `部门「${existing.deptName}」下仍有 ${empCount} 名员工，请先转移员工或改为停用`);
+    }
+    this.departments.delete(id);
   }
 }

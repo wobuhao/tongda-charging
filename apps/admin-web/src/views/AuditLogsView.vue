@@ -132,6 +132,7 @@ const actionOptions = [
   { value: 'EMERGENCY_SWITCH', label: '应急拉合闸' },
   { value: 'TARIFF_UPDATE', label: '分时电价变更' },
   { value: 'WHITELIST_CHANGE', label: '白名单维护' },
+  { value: 'DEPT_CHANGE', label: '部门管理变更' },
   { value: 'VISITOR_CONFIG', label: '访客策略配置' },
   { value: 'VISITOR_PASS', label: '访客通行码' },
   { value: 'RBAC_UPDATE', label: '角色权限变更' },

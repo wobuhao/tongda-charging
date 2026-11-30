@@ -218,4 +218,71 @@ describe('Platform RBAC, Audit Logs & Visitor Charging', () => {
     expect(orderRes.statusCode).toBe(200);
     expect((orderRes.json() as { prepayAmountFen: number }).prepayAmountFen).toBe(5000);
   });
+
+  it('supports department CRUD, employee rename cascade, and delete protection', async () => {
+    const { app } = await createTestApp();
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/admin/login',
+      payload: { username: 'admin', password: 'admin123' },
+    });
+    const adminHeader = { authorization: `Bearer ${(loginRes.json() as { token: string }).token}` };
+
+    // Default departments seeded with employee counts
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/departments',
+      headers: adminHeader,
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json() as { items: Array<{ id: number; deptCode: string; deptName: string; employeeCount: number }> };
+    expect(listBody.items.length).toBeGreaterThanOrEqual(6);
+    const prod = listBody.items.find((d) => d.deptName === '生产部');
+    expect(prod?.employeeCount).toBe(1);
+
+    // Deleting a department with employees is blocked (409)
+    const delBlocked = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/admin/departments/${prod!.id}`,
+      headers: adminHeader,
+    });
+    expect(delBlocked.statusCode).toBe(409);
+
+    // Renaming a department cascades to employees
+    const renameRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/admin/departments/${prod!.id}`,
+      headers: adminHeader,
+      payload: {
+        deptCode: prod!.deptCode,
+        deptName: '智能制造部',
+        leaderName: '张工',
+        status: 'ACTIVE',
+      },
+    });
+    expect(renameRes.statusCode).toBe(200);
+    const wlRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/whitelist?deptName=' + encodeURIComponent('智能制造部'),
+      headers: adminHeader,
+    });
+    expect((wlRes.json() as { items: unknown[] }).items).toHaveLength(1);
+
+    // Creating and deleting an empty department succeeds
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/departments',
+      headers: adminHeader,
+      payload: { deptCode: 'DEPT_QA', deptName: '品控部', leaderName: '孙主管', sortOrder: 60 },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const createdId = (createRes.json() as { id: number }).id;
+
+    const delOk = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/admin/departments/${createdId}`,
+      headers: adminHeader,
+    });
+    expect(delOk.statusCode).toBe(200);
+  });
 });

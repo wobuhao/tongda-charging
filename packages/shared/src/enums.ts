@@ -115,5 +115,6 @@ export const AUDIT_ACTION_TYPES = [
   'RBAC_UPDATE',
   'VISITOR_CONFIG',
   'VISITOR_PASS',
+  'DEPT_CHANGE',
 ] as const;
 export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];

@@ -3,10 +3,12 @@ import type {
   AdminPermission,
   AuditLogDto,
   CreateVisitorPassRequest,
+  DepartmentDto,
   EmployeeRole,
   RolePermissionDto,
   UpdateRolePermissionsRequest,
   UpsertAdminAccountRequest,
+  UpsertDepartmentRequest,
   VisitorPassDto,
   VisitorPolicyDto,
 } from '@tdcharge/shared';
@@ -22,6 +24,11 @@ export interface AuditLogFilter {
 }
 
 export interface VisitorPassFilter {
+  status?: string;
+  keyword?: string;
+}
+
+export interface DepartmentFilter {
   status?: string;
   keyword?: string;
 }
@@ -45,7 +52,28 @@ export interface PlatformRepository {
   findVisitorPassByCode(passCode: string): Promise<VisitorPassDto | null>;
   createVisitorPass(input: CreateVisitorPassRequest, issuedBy: string): Promise<VisitorPassDto>;
   revokeVisitorPass(passCode: string): Promise<VisitorPassDto>;
+
+  listDepartments(filter?: DepartmentFilter): Promise<DepartmentDto[]>;
+  createDepartment(input: UpsertDepartmentRequest): Promise<DepartmentDto>;
+  updateDepartment(id: number, input: UpsertDepartmentRequest): Promise<DepartmentDto>;
+  deleteDepartment(id: number): Promise<void>;
 }
+
+export const DEFAULT_DEPARTMENTS: Array<{
+  deptCode: string;
+  deptName: string;
+  leaderName: string;
+  phone: string | null;
+  sortOrder: number;
+  remark: string;
+}> = [
+  { deptCode: 'DEPT_ADMIN', deptName: '行政部', leaderName: '李主管', phone: '13800000999', sortOrder: 10, remark: '园区行政与后勤保障' },
+  { deptCode: 'DEPT_FIN', deptName: '财务部', leaderName: '王财务', phone: '13800000888', sortOrder: 20, remark: '充电月结对账与核算' },
+  { deptCode: 'DEPT_PROD', deptName: '生产部', leaderName: '张工', phone: '13800000001', sortOrder: 30, remark: '一线生产车间' },
+  { deptCode: 'DEPT_RD', deptName: '研发部', leaderName: '陈工', phone: '13800000002', sortOrder: 40, remark: '技术与产品研发' },
+  { deptCode: 'DEPT_LOG', deptName: '物流部', leaderName: '刘工', phone: '13800000003', sortOrder: 50, remark: '仓储与车队物流' },
+  { deptCode: 'DEPT_UNASSIGNED', deptName: '未分配部门', leaderName: '', phone: null, sortOrder: 99, remark: '批量导入未填写部门时的默认归属' },
+];
 
 export const DEFAULT_VISITOR_POLICY: VisitorPolicyDto = {
   enabled: true,

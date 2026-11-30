@@ -11,6 +11,7 @@ import {
   type AuditLogDto,
   type ChargerOpStatus,
   type CreateVisitorPassRequest,
+  type DepartmentDto,
   type DriverType,
   type EmployeeRole,
   type EmployeeStatus,
@@ -20,6 +21,7 @@ import {
   type StopReason,
   type UpdateRolePermissionsRequest,
   type UpsertAdminAccountRequest,
+  type UpsertDepartmentRequest,
   type UpsertEmployeeRequest,
   type VisitorPassDto,
   type VisitorPolicyDto,
@@ -31,6 +33,7 @@ import {
   adminRolePermissions,
   chargers,
   chargingOrders,
+  departments,
   employees,
   meterMinuteSnapshots,
   systemAuditLogs,
@@ -42,10 +45,12 @@ import type { AdminAuditEntry, AdminChargerMonitorDto } from '../modules/admin/a
 import { hashPassword } from '../modules/auth/password.js';
 import { HttpError } from '../modules/auth/rbac.js';
 import {
+  DEFAULT_DEPARTMENTS,
   DEFAULT_ROLE_META,
   DEFAULT_VISITOR_POLICY,
   type AdminAccountWithHash,
   type AuditLogFilter,
+  type DepartmentFilter,
   type VisitorPassFilter,
 } from '../modules/platform/platform-repository.js';
 import type { MonthlyReportRow, ReportQueryWindow } from '../modules/report/export-service.js';
@@ -120,6 +125,21 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
         PRIMARY KEY (\`id\`),
         UNIQUE KEY \`uk_visitor_pass_code\` (\`pass_code\`),
         KEY \`idx_visitor_status_exp\` (\`status\`, \`expires_at\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+      `CREATE TABLE IF NOT EXISTS \`departments\` (
+        \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        \`dept_code\` VARCHAR(32) NOT NULL,
+        \`dept_name\` VARCHAR(64) NOT NULL,
+        \`leader_name\` VARCHAR(32) NOT NULL DEFAULT '',
+        \`phone\` VARCHAR(20) NULL,
+        \`sort_order\` INT UNSIGNED NOT NULL DEFAULT 10,
+        \`status\` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+        \`remark\` VARCHAR(120) NOT NULL DEFAULT '',
+        \`created_at\` DATETIME(3) NOT NULL,
+        \`updated_at\` DATETIME(3) NOT NULL,
+        PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`uk_dept_code\` (\`dept_code\`),
+        UNIQUE KEY \`uk_dept_name\` (\`dept_name\`)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
     ];
     for (const ddl of ddlStatements) {
@@ -297,6 +317,23 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
           createdAt: new Date(nowMs - 1800_000),
         },
       ]);
+    }
+
+    const existingDepts = await this.db.select({ id: departments.id }).from(departments).limit(1);
+    if (existingDepts.length === 0) {
+      await this.db.insert(departments).values(
+        DEFAULT_DEPARTMENTS.map((d) => ({
+          deptCode: d.deptCode,
+          deptName: d.deptName,
+          leaderName: d.leaderName,
+          phone: d.phone,
+          sortOrder: d.sortOrder,
+          status: 'ACTIVE',
+          remark: d.remark,
+          createdAt: ts,
+          updatedAt: ts,
+        }))
+      );
     }
   }
 
@@ -1248,5 +1285,156 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
       .set({ status: 'REVOKED' })
       .where(eq(visitorPasses.passCode, code));
     return { ...existing, status: 'REVOKED' };
+  }
+
+  private mapDepartment(row: typeof departments.$inferSelect, employeeCount: number): DepartmentDto {
+    return {
+      id: row.id,
+      deptCode: row.deptCode,
+      deptName: row.deptName,
+      leaderName: row.leaderName,
+      phone: row.phone,
+      sortOrder: row.sortOrder,
+      status: row.status as DepartmentDto['status'],
+      remark: row.remark,
+      employeeCount,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async listDepartments(filter: DepartmentFilter = {}): Promise<DepartmentDto[]> {
+    const [deptRows, empRows] = await Promise.all([
+      this.db.select().from(departments),
+      this.db.select({ deptName: employees.deptName }).from(employees),
+    ]);
+    const counts = new Map<string, number>();
+    for (const e of empRows) {
+      counts.set(e.deptName, (counts.get(e.deptName) ?? 0) + 1);
+    }
+    const kw = filter.keyword?.trim().toLowerCase();
+    return deptRows
+      .filter((d) => {
+        if (filter.status && d.status !== filter.status) return false;
+        if (kw) {
+          return (
+            d.deptCode.toLowerCase().includes(kw) ||
+            d.deptName.toLowerCase().includes(kw) ||
+            d.leaderName.toLowerCase().includes(kw)
+          );
+        }
+        return true;
+      })
+      .map((d) => this.mapDepartment(d, counts.get(d.deptName) ?? 0))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  }
+
+  async createDepartment(input: UpsertDepartmentRequest): Promise<DepartmentDto> {
+    const [byCode] = await this.db
+      .select({ id: departments.id })
+      .from(departments)
+      .where(eq(departments.deptCode, input.deptCode))
+      .limit(1);
+    if (byCode) throw new HttpError(409, `部门编码已存在: ${input.deptCode}`);
+    const [byName] = await this.db
+      .select({ id: departments.id })
+      .from(departments)
+      .where(eq(departments.deptName, input.deptName))
+      .limit(1);
+    if (byName) throw new HttpError(409, `部门名称已存在: ${input.deptName}`);
+
+    const nowDate = new Date(this.now());
+    await this.db.insert(departments).values({
+      deptCode: input.deptCode,
+      deptName: input.deptName,
+      leaderName: input.leaderName ?? '',
+      phone: input.phone?.trim() || null,
+      sortOrder: input.sortOrder ?? 10,
+      status: input.status ?? 'ACTIVE',
+      remark: input.remark ?? '',
+      createdAt: nowDate,
+      updatedAt: nowDate,
+    });
+    const [saved] = await this.db
+      .select()
+      .from(departments)
+      .where(eq(departments.deptCode, input.deptCode))
+      .limit(1);
+    if (!saved) throw new Error(`创建部门失败: ${input.deptCode}`);
+    const empRows = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.deptName, saved.deptName));
+    return this.mapDepartment(saved, empRows.length);
+  }
+
+  async updateDepartment(id: number, input: UpsertDepartmentRequest): Promise<DepartmentDto> {
+    const [existing] = await this.db
+      .select()
+      .from(departments)
+      .where(eq(departments.id, id))
+      .limit(1);
+    if (!existing) throw new HttpError(404, `未找到部门: ${id}`);
+
+    const [byCode] = await this.db
+      .select({ id: departments.id })
+      .from(departments)
+      .where(eq(departments.deptCode, input.deptCode))
+      .limit(1);
+    if (byCode && byCode.id !== id) throw new HttpError(409, `部门编码已存在: ${input.deptCode}`);
+    const [byName] = await this.db
+      .select({ id: departments.id })
+      .from(departments)
+      .where(eq(departments.deptName, input.deptName))
+      .limit(1);
+    if (byName && byName.id !== id) throw new HttpError(409, `部门名称已存在: ${input.deptName}`);
+
+    const nowDate = new Date(this.now());
+    await this.db
+      .update(departments)
+      .set({
+        deptCode: input.deptCode,
+        deptName: input.deptName,
+        leaderName: input.leaderName ?? '',
+        phone: input.phone?.trim() || null,
+        sortOrder: input.sortOrder ?? existing.sortOrder,
+        status: input.status ?? existing.status,
+        remark: input.remark ?? '',
+        updatedAt: nowDate,
+      })
+      .where(eq(departments.id, id));
+
+    // 若部门更名，同步更新员工表所属部门名称，保持数据一致
+    if (existing.deptName !== input.deptName) {
+      await this.db
+        .update(employees)
+        .set({ deptName: input.deptName, updatedAt: nowDate })
+        .where(eq(employees.deptName, existing.deptName));
+    }
+
+    const [saved] = await this.db.select().from(departments).where(eq(departments.id, id)).limit(1);
+    if (!saved) throw new Error(`更新部门失败: ${id}`);
+    const empRows = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.deptName, saved.deptName));
+    return this.mapDepartment(saved, empRows.length);
+  }
+
+  async deleteDepartment(id: number): Promise<void> {
+    const [existing] = await this.db
+      .select()
+      .from(departments)
+      .where(eq(departments.id, id))
+      .limit(1);
+    if (!existing) throw new HttpError(404, `未找到部门: ${id}`);
+    const empRows = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.deptName, existing.deptName));
+    if (empRows.length > 0) {
+      throw new HttpError(409, `部门「${existing.deptName}」下仍有 ${empRows.length} 名员工，请先转移员工或改为停用`);
+    }
+    await this.db.delete(departments).where(eq(departments.id, id));
   }
 }

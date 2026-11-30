@@ -294,3 +294,23 @@ export const visitorPasses = mysqlTable(
     index('idx_visitor_status_exp').on(t.status, t.expiresAt),
   ]
 );
+
+export const departments = mysqlTable(
+  'departments',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    deptCode: varchar('dept_code', { length: 32 }).notNull(),
+    deptName: varchar('dept_name', { length: 64 }).notNull(),
+    leaderName: varchar('leader_name', { length: 32 }).notNull().default(''),
+    phone: varchar('phone', { length: 20 }),
+    sortOrder: int('sort_order', { unsigned: true }).notNull().default(10),
+    status: varchar('status', { length: 16 }).notNull().default('ACTIVE'),
+    remark: varchar('remark', { length: 120 }).notNull().default(''),
+    createdAt: datetime('created_at', { fsp: 3 }).notNull(),
+    updatedAt: datetime('updated_at', { fsp: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uk_dept_code').on(t.deptCode),
+    uniqueIndex('uk_dept_name').on(t.deptName),
+  ]
+);

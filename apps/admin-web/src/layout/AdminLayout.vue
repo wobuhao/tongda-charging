@@ -116,6 +116,12 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     title: '运营',
     items: [
       {
+        path: '/departments',
+        label: '部门管理',
+        permission: 'whitelist:manage',
+        icon: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="7" y="2.8" width="6" height="4" rx="1.2"/><rect x="2.4" y="13.2" width="5.2" height="4" rx="1.2"/><rect x="12.4" y="13.2" width="5.2" height="4" rx="1.2"/><path d="M10 6.8v3.2M5 13.2V10h10v3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      },
+      {
         path: '/whitelist',
         label: '员工白名单',
         permission: 'whitelist:manage',

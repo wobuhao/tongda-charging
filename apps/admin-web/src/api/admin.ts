@@ -5,6 +5,8 @@ import {
   adminAccountsPath,
   adminAuditLogsPath,
   adminChargersPath,
+  adminDepartmentItemPath,
+  adminDepartmentsPath,
   adminEmergencySwitchPath,
   adminMonthlyReportDownloadPath,
   adminMonthlyReportPath,
@@ -25,6 +27,7 @@ import {
   type AuditLogDto,
   type ChargerSummaryDto,
   type CreateVisitorPassRequest,
+  type DepartmentDto,
   type EmployeeRole,
   type EmployeeStatus,
   type RolePermissionDto,
@@ -32,6 +35,7 @@ import {
   type UpdateRolePermissionsRequest,
   type UpdateTariffRequest,
   type UpsertAdminAccountRequest,
+  type UpsertDepartmentRequest,
   type UpsertEmployeeRequest,
   type VisitorAuthRequest,
   type VisitorPassDto,
@@ -375,5 +379,36 @@ export function testVisitorAuth(payload: VisitorAuthRequest): Promise<{
     method: 'POST',
     auth: false,
     body: payload,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 部门管理
+// ---------------------------------------------------------------------------
+
+export function fetchDepartments(query?: {
+  keyword?: string;
+  status?: string;
+}): Promise<{ items: DepartmentDto[]; total: number }> {
+  return httpRequest<{ items: DepartmentDto[]; total: number }>(adminDepartmentsPath(query));
+}
+
+export function createDepartment(payload: UpsertDepartmentRequest): Promise<DepartmentDto> {
+  return httpRequest<DepartmentDto>(adminDepartmentsPath(), {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateDepartment(id: number, payload: UpsertDepartmentRequest): Promise<DepartmentDto> {
+  return httpRequest<DepartmentDto>(adminDepartmentItemPath(id), {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function deleteDepartment(id: number): Promise<{ id: number; deleted: boolean }> {
+  return httpRequest<{ id: number; deleted: boolean }>(adminDepartmentItemPath(id), {
+    method: 'DELETE',
   });
 }

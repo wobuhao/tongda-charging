@@ -4,6 +4,7 @@ import {
   CreateVisitorPassRequestSchema,
   UpdateRolePermissionsRequestSchema,
   UpsertAdminAccountRequestSchema,
+  UpsertDepartmentRequestSchema,
   VisitorAuthRequestSchema,
   VisitorPolicySchema,
   type TariffSlot,
@@ -347,5 +348,98 @@ export function registerPlatformRoutes(app: FastifyInstance, deps: PlatformRoute
         timeSlots: visitorSlots,
       },
     };
+  });
+
+  // 部门管理 CRUD（与员工白名单共用 whitelist:manage 权限，变更写入 DEPT_CHANGE 审计日志）
+  app.get('/api/v1/admin/departments', async (request) => {
+    await assertPermission(deps.resolvePrincipal(request), 'whitelist:manage', deps.checkPermission);
+    const query = parseWith(PassQuerySchema, request.query);
+    const items = await deps.platformRepo.listDepartments(query);
+    return { items, total: items.length };
+  });
+
+  app.post('/api/v1/admin/departments', async (request) => {
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
+    const body = parseWith(UpsertDepartmentRequestSchema, request.body);
+    const created = await deps.platformRepo.createDepartment(body);
+    await deps.adminRepo.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'DEPT_CHANGE',
+      targetId: `dept:${created.deptCode}`,
+      beforeJson: null,
+      afterJson: {
+        action: 'CREATE',
+        deptCode: created.deptCode,
+        deptName: created.deptName,
+        leaderName: created.leaderName,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return created;
+  });
+
+  app.put('/api/v1/admin/departments/:id', async (request) => {
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
+    const { id } = request.params as { id: string };
+    const parsedId = Number(id);
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      throw new HttpError(400, '非法的部门 ID');
+    }
+    const body = parseWith(UpsertDepartmentRequestSchema, request.body);
+    const updated = await deps.platformRepo.updateDepartment(parsedId, body);
+    await deps.adminRepo.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'DEPT_CHANGE',
+      targetId: `dept:${updated.deptCode}`,
+      beforeJson: null,
+      afterJson: {
+        action: 'UPDATE',
+        deptCode: updated.deptCode,
+        deptName: updated.deptName,
+        status: updated.status,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return updated;
+  });
+
+  app.delete('/api/v1/admin/departments/:id', async (request) => {
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
+    const { id } = request.params as { id: string };
+    const parsedId = Number(id);
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      throw new HttpError(400, '非法的部门 ID');
+    }
+    await deps.platformRepo.deleteDepartment(parsedId);
+    await deps.adminRepo.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'DEPT_CHANGE',
+      targetId: `dept_id:${parsedId}`,
+      beforeJson: null,
+      afterJson: {
+        action: 'DELETE',
+        id: parsedId,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return { id: parsedId, deleted: true };
   });
 }

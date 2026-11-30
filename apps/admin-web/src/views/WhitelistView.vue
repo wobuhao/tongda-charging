@@ -12,8 +12,11 @@
 
     <div class="td-panel">
       <div class="td-toolbar">
-        <el-input v-model="query.keyword" placeholder="工号 / 姓名 / 部门" clearable style="width: 240px" @keyup.enter="load" />
-        <el-select v-model="query.status" placeholder="状态" clearable style="width: 140px" @change="load">
+        <el-input v-model="query.keyword" placeholder="工号 / 姓名 / 部门" clearable style="width: 220px" @keyup.enter="load" />
+        <el-select v-model="query.deptName" placeholder="所属部门" clearable filterable style="width: 165px" @change="load">
+          <el-option v-for="dept in departments" :key="dept.id" :label="dept.deptName" :value="dept.deptName" />
+        </el-select>
+        <el-select v-model="query.status" placeholder="状态" clearable style="width: 130px" @change="load">
           <el-option label="全部" value="" />
           <el-option label="已启用" value="ACTIVE" />
           <el-option label="已停用" value="DISABLED" />
@@ -71,7 +74,22 @@
           <el-input v-model="form.phone" placeholder="11 位手机号" />
         </el-form-item>
         <el-form-item label="部门">
-          <el-input v-model="form.deptName" placeholder="所属部门" />
+          <el-select
+            v-model="form.deptName"
+            placeholder="请选择所属部门（支持搜索或新输入）"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            style="width: 100%"
+          >
+            <el-option
+              v-for="dept in activeDepartments"
+              :key="dept.id"
+              :label="`${dept.deptName}（${dept.deptCode}）`"
+              :value="dept.deptName"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="车牌">
           <el-input v-model="form.plateNo" placeholder="选填" />
@@ -95,25 +113,35 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   createEmployee,
   disableEmployee,
   downloadWhitelistTemplate,
+  fetchDepartments,
   fetchWhitelist,
   importWhitelist,
   updateEmployee,
   type EmployeeRecordDto,
 } from '../api/admin';
-import type { EmployeeRole, EmployeeStatus, UpsertEmployeeRequest } from '@tdcharge/shared';
+import type { DepartmentDto, EmployeeRole, EmployeeStatus, UpsertEmployeeRequest } from '@tdcharge/shared';
 
+const route = useRoute();
 const items = ref<EmployeeRecordDto[]>([]);
+const departments = ref<DepartmentDto[]>([]);
 const loading = ref(false);
 const saving = ref(false);
 const downloadingTpl = ref(false);
 
-const query = reactive<{ keyword: string; status: EmployeeStatus | '' }>({ keyword: '', status: '' });
+const activeDepartments = computed(() => departments.value.filter((d) => d.status === 'ACTIVE'));
+
+const query = reactive<{ keyword: string; deptName: string; status: EmployeeStatus | '' }>({
+  keyword: '',
+  deptName: typeof route.query.deptName === 'string' ? route.query.deptName : '',
+  status: '',
+});
 
 const editorVisible = ref(false);
 const editingEmpNo = ref<string | null>(null);
@@ -127,11 +155,21 @@ const form = reactive<UpsertEmployeeRequest>({
   status: 'ACTIVE',
 });
 
+async function loadDepartments(): Promise<void> {
+  try {
+    const res = await fetchDepartments();
+    departments.value = res.items;
+  } catch {
+    // 不阻断白名单主列表
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
     const result = await fetchWhitelist({
       keyword: query.keyword.trim() || undefined,
+      deptName: query.deptName || undefined,
       status: query.status || undefined,
     });
     items.value = result.items;
@@ -276,5 +314,6 @@ function roleText(role: EmployeeRole): string {
   return map[role];
 }
 
-load();
+void loadDepartments();
+void load();
 </script>

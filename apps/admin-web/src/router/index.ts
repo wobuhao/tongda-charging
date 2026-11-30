@@ -24,6 +24,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '设备动态看板', permission: 'dashboard:view' as AdminPermission },
       },
       {
+        path: 'departments',
+        name: 'departments',
+        component: () => import('../views/DepartmentsView.vue'),
+        meta: { title: '部门管理', permission: 'whitelist:manage' as AdminPermission },
+      },
+      {
         path: 'whitelist',
         name: 'whitelist',
         component: () => import('../views/WhitelistView.vue'),

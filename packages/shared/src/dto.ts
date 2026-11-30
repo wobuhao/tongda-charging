@@ -242,3 +242,37 @@ export const VisitorAuthRequestSchema = z.object({
   passCode: z.string().trim().max(16).optional(),
 });
 export type VisitorAuthRequest = z.infer<typeof VisitorAuthRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// 部门管理契约
+// ---------------------------------------------------------------------------
+
+export const UpsertDepartmentRequestSchema = z.object({
+  deptCode: z
+    .string()
+    .trim()
+    .min(2, '部门编码至少 2 个字符')
+    .max(32)
+    .regex(/^[a-zA-Z0-9_-]+$/, '部门编码仅支持字母、数字、下划线与短横线'),
+  deptName: z.string().trim().min(1, '部门名称不能为空').max(64),
+  leaderName: z.string().trim().max(32).default(''),
+  phone: z.string().trim().max(20).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(9999).default(10),
+  status: z.enum(EMPLOYEE_STATUSES).default('ACTIVE'),
+  remark: z.string().trim().max(120).default(''),
+});
+export type UpsertDepartmentRequest = z.infer<typeof UpsertDepartmentRequestSchema>;
+
+export interface DepartmentDto {
+  id: number;
+  deptCode: string;
+  deptName: string;
+  leaderName: string;
+  phone: string | null;
+  sortOrder: number;
+  status: (typeof EMPLOYEE_STATUSES)[number];
+  remark: string;
+  employeeCount: number;
+  createdAt: string;
+  updatedAt: string;
+}

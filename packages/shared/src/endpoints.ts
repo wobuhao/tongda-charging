@@ -106,3 +106,15 @@ export function adminVisitorPassRevokePath(passCode: string): string {
 export function visitorAuthPath(): string {
   return `${API_V1_PREFIX}/visitor/auth`;
 }
+
+export function adminDepartmentsPath(query?: { keyword?: string; status?: string }): string {
+  const parts: string[] = [];
+  if (query?.keyword) parts.push(`keyword=${encodeURIComponent(query.keyword)}`);
+  if (query?.status) parts.push(`status=${encodeURIComponent(query.status)}`);
+  const base = `${API_V1_PREFIX}/admin/departments`;
+  return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
+}
+
+export function adminDepartmentItemPath(id: number): string {
+  return `${API_V1_PREFIX}/admin/departments/${id}`;
+}

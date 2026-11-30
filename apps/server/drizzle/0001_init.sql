@@ -243,3 +243,19 @@ CREATE TABLE IF NOT EXISTS `visitor_passes` (
   UNIQUE KEY `uk_visitor_pass_code` (`pass_code`),
   KEY `idx_visitor_status_exp` (`status`, `expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `departments` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `dept_code` VARCHAR(32) NOT NULL,
+  `dept_name` VARCHAR(64) NOT NULL,
+  `leader_name` VARCHAR(32) NOT NULL DEFAULT '',
+  `phone` VARCHAR(20) NULL,
+  `sort_order` INT UNSIGNED NOT NULL DEFAULT 10,
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+  `remark` VARCHAR(120) NOT NULL DEFAULT '',
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_dept_code` (`dept_code`),
+  UNIQUE KEY `uk_dept_name` (`dept_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
