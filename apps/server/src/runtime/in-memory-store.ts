@@ -151,6 +151,161 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
     return this;
   }
 
+  /** 为本地演示环境注入管理员/财务/员工白名单、本月已结算订单、1 笔异常挂起单与 02 号桩实时充电遥测 */
+  async seedDemoShowcase(nowMs: number = this.now()): Promise<this> {
+    this.seedTongdaDefaults(nowMs);
+    const admin = await this.upsert({
+      empNo: 'TD999',
+      empName: '李主管',
+      phone: '13800000999',
+      deptName: '行政部',
+      plateNo: null,
+      role: 'ADMIN',
+      status: 'ACTIVE',
+    });
+    await this.upsert({
+      empNo: 'TD888',
+      empName: '王财务',
+      phone: '13800000888',
+      deptName: '财务部',
+      plateNo: null,
+      role: 'FINANCE',
+      status: 'ACTIVE',
+    });
+    const emp1 = await this.upsert({
+      empNo: 'TD001',
+      empName: '张工',
+      phone: '13800000001',
+      deptName: '生产部',
+      plateNo: '川AD12345',
+      role: 'EMPLOYEE',
+      status: 'ACTIVE',
+    });
+    const emp2 = await this.upsert({
+      empNo: 'TD002',
+      empName: '陈工',
+      phone: '13800000002',
+      deptName: '研发部',
+      plateNo: '川AF66880',
+      role: 'EMPLOYEE',
+      status: 'ACTIVE',
+    });
+    await this.upsert({
+      empNo: 'TD003',
+      empName: '刘工',
+      phone: '13800000003',
+      deptName: '物流部',
+      plateNo: '川AD88912',
+      role: 'EMPLOYEE',
+      status: 'ACTIVE',
+    });
+
+    // 模拟 02 号桩正在充电中（6.6 kW 光伏高峰绿电消纳）
+    const c2 = this.chargers.get(2);
+    if (c2) {
+      c2.opStatus = 'CHARGING';
+      c2.relayState = 'CLOSED';
+      c2.lastPowerW = 6610;
+      c2.lastVoltageV = 221.3;
+      c2.lastCurrentA = 29.87;
+      c2.lastTotalKwh = '204.250';
+      c2.currentOrderNo = 'TD20261130DEMO02';
+    }
+
+    // 预置 2 笔本月已完成订单（含光伏/市电分段电量与原路退差）
+    await this.saveOrder({
+      orderNo: 'TD20261129093001',
+      chargerId: 1,
+      chargerCode: 'TD-AC01',
+      endpointSn: 'USR-GW-TD01',
+      modbusSlaveId: 1,
+      employeeId: emp1.id,
+      status: 'COMPLETED',
+      prepayAmountFen: 3000,
+      wxTransactionId: 'WX_DEMO_001',
+      wxOutRefundNo: 'RF_TD20261129093001',
+      wxRefundId: 'WX_RF_DEMO_001',
+      tariffSlots: DEFAULT_TONGDA_TARIFF_SLOTS,
+      startKwh: '88.000',
+      endKwh: '100.000',
+      bill: {
+        totalKwh: '12.000',
+        pvKwh: '9.000',
+        gridKwh: '3.000',
+        actualAmountFen: 720,
+        refundAmountFen: 2280,
+        slices: [
+          { code: 'GRID', label: '市电常规时段', kwh: '3.000', priceFen: 90, feeFen: 270 },
+          { code: 'PV', label: '光伏绿电优惠', kwh: '9.000', priceFen: 50, feeFen: 450 },
+        ],
+      },
+      stopReason: 'USER_CLICK',
+      settleIdempotencyKey: 'TD20261129093001:100.000',
+      paidAtMs: nowMs - 24 * 3600_000,
+      chargingStartedAtMs: nowMs - 24 * 3600_000 + 3000,
+      endedAtMs: nowMs - 22 * 3600_000,
+      settledAtMs: nowMs - 22 * 3600_000 + 2000,
+    });
+
+    await this.saveOrder({
+      orderNo: 'TD20261129130002',
+      chargerId: 3,
+      chargerCode: 'TD-AC03',
+      endpointSn: 'USR-GW-TD01',
+      modbusSlaveId: 3,
+      employeeId: emp2.id,
+      status: 'COMPLETED',
+      prepayAmountFen: 3000,
+      wxTransactionId: 'WX_DEMO_002',
+      wxOutRefundNo: 'RF_TD20261129130002',
+      wxRefundId: 'WX_RF_DEMO_002',
+      tariffSlots: DEFAULT_TONGDA_TARIFF_SLOTS,
+      startKwh: '286.500',
+      endKwh: '300.000',
+      bill: {
+        totalKwh: '13.500',
+        pvKwh: '13.500',
+        gridKwh: '0.000',
+        actualAmountFen: 675,
+        refundAmountFen: 2325,
+        slices: [{ code: 'PV', label: '光伏绿电优惠', kwh: '13.500', priceFen: 50, feeFen: 675 }],
+      },
+      stopReason: 'LOW_POWER_15M',
+      settleIdempotencyKey: 'TD20261129130002:300.000',
+      paidAtMs: nowMs - 20 * 3600_000,
+      chargingStartedAtMs: nowMs - 20 * 3600_000 + 2000,
+      endedAtMs: nowMs - 18 * 3600_000,
+      settledAtMs: nowMs - 18 * 3600_000 + 1500,
+    });
+
+    // 预置 1 笔断网挂起异常单（供演示后台「异常单核销」功能）
+    await this.saveOrder({
+      orderNo: 'TD20261130ABNORM01',
+      chargerId: 1,
+      chargerCode: 'TD-AC01',
+      endpointSn: 'USR-GW-TD01',
+      modbusSlaveId: 1,
+      employeeId: admin.id,
+      status: 'SETTLE_PENDING_SYNC',
+      prepayAmountFen: 3000,
+      wxTransactionId: 'WX_DEMO_ABN',
+      wxOutRefundNo: null,
+      wxRefundId: null,
+      tariffSlots: DEFAULT_TONGDA_TARIFF_SLOTS,
+      startKwh: '96.500',
+      endKwh: null,
+      bill: null,
+      stopReason: 'USER_CLICK',
+      settleIdempotencyKey: null,
+      paidAtMs: nowMs - 3 * 3600_000,
+      chargingStartedAtMs: nowMs - 3 * 3600_000 + 2000,
+      endedAtMs: nowMs - 2 * 3600_000,
+      settledAtMs: null,
+    });
+
+    return this;
+  }
+
   async getIotCharger(chargerId: number): Promise<IotChargerSnapshot | null> {
     const c = this.chargers.get(chargerId);
     return c ? { ...c } : null;

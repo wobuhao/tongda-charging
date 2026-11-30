@@ -28,6 +28,13 @@ export function apiBaseUrl(): string {
   return configured && configured.length > 0 ? configured : API_V1_PREFIX;
 }
 
+function resolveApiUrl(path: string): string {
+  const base = apiBaseUrl().replace(/\/$/, '');
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  if (base === API_V1_PREFIX && path.startsWith(`${API_V1_PREFIX}/`)) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export function getToken(): string | null {
   const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
   return raw && raw.length > 0 ? raw : null;
@@ -73,7 +80,7 @@ export async function httpRequest<T>(path: string, options: HttpRequestOptions =
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
 
   try {
-    const response = await fetch(`${apiBaseUrl()}${path}`, {
+    const response = await fetch(resolveApiUrl(path), {
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -97,7 +104,7 @@ export async function httpDownload(path: string): Promise<Blob> {
   const token = getToken();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${apiBaseUrl()}${path}`, { headers });
+  const response = await fetch(resolveApiUrl(path), { headers });
   if (!response.ok) {
     throw new HttpError(response.status, `下载失败（HTTP ${response.status}）`);
   }

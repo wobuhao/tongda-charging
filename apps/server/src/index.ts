@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import mqtt from 'mqtt';
+import mqtt, { type MqttClient } from 'mqtt';
 import { GUARDIAN_TICK_INTERVAL_MS, MqttTopics } from '@tdcharge/shared';
 import { buildServer } from './app.js';
 import { createMysqlDb, type MysqlDbHandle } from './db/client.js';
@@ -35,6 +35,7 @@ function createPayProviderFromEnv(): IWechatPayProvider {
 
 async function createRuntimeStoreFromEnv(): Promise<{
   store: TongdaRuntimeStore;
+  demoStore: InMemoryTongdaStore | null;
   dbHandle: MysqlDbHandle | null;
 }> {
   const driver = process.env.STORE_DRIVER ?? (process.env.NODE_ENV === 'production' ? 'mysql' : 'memory');
@@ -46,41 +47,50 @@ async function createRuntimeStoreFromEnv(): Promise<{
     const dbHandle = createMysqlDb(dbUrl);
     const store = new DrizzleMysqlTongdaStore(dbHandle.db);
     await store.seedIfEmpty();
-    return { store, dbHandle };
+    return { store, demoStore: null, dbHandle };
   }
-  return { store: new InMemoryTongdaStore().seedTongdaDefaults(), dbHandle: null };
+  const demoStore = await new InMemoryTongdaStore().seedDemoShowcase();
+  return { store: demoStore, demoStore, dbHandle: null };
 }
 
 async function main() {
   const port = Number(process.env.PORT ?? 3000);
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-jwt-secret-change-me';
   const brokerUrl = process.env.MQTT_BROKER_URL ?? 'mqtt://127.0.0.1:1883';
+  const mqttEnabled = process.env.MQTT_ENABLED === 'true' || process.env.NODE_ENV === 'production';
 
-  const { store, dbHandle } = await createRuntimeStoreFromEnv();
+  const { store, demoStore, dbHandle } = await createRuntimeStoreFromEnv();
   const drivers = DriverRegistry.withDefaults();
   const payProvider = createPayProviderFromEnv();
 
-  const mqttClient = mqtt.connect(brokerUrl, {
-    username: process.env.MQTT_USERNAME || undefined,
-    password: process.env.MQTT_PASSWORD || undefined,
-    reconnectPeriod: 3000,
-  });
+  let mqttClient: MqttClient | null = null;
+  if (mqttEnabled) {
+    mqttClient = mqtt.connect(brokerUrl, {
+      username: process.env.MQTT_USERNAME || undefined,
+      password: process.env.MQTT_PASSWORD || undefined,
+      reconnectPeriod: 3000,
+    });
+  }
 
   const iotBridge = new IotRuntimeBridge(store, drivers, {
     publish(topic, payload, qos) {
-      mqttClient.publish(topic, Buffer.isBuffer(payload) ? payload : Buffer.from(payload), { qos });
+      if (mqttClient) {
+        mqttClient.publish(topic, Buffer.isBuffer(payload) ? payload : Buffer.from(payload), { qos });
+      }
     },
   });
 
   const orderLifecycle = new OrderLifecycleService(store, payProvider, iotBridge);
   iotBridge.attachOrderLifecycle(orderLifecycle);
 
-  mqttClient.on('connect', () => {
-    mqttClient.subscribe(MqttTopics.allUpstreamWildcard, { qos: 1 });
-  });
-  mqttClient.on('message', (topic, message) => {
-    void iotBridge.handleUpstreamMessage(topic, message);
-  });
+  if (mqttClient) {
+    mqttClient.on('connect', () => {
+      mqttClient?.subscribe(MqttTopics.allUpstreamWildcard, { qos: 1 });
+    });
+    mqttClient.on('message', (topic, message) => {
+      void iotBridge.handleUpstreamMessage(topic, message);
+    });
+  }
 
   const resolvePrincipal = createJwtPrincipalResolver(jwtSecret);
   const adminService = new AdminService(store, iotBridge);
@@ -102,13 +112,29 @@ async function main() {
     },
   });
 
+  // 演示模式下每 15 秒刷新模拟心跳并轻微累加 02 号桩表底，确保前端实时看板动态鲜活
+  const demoHeartbeatTimer =
+    demoStore && !mqttEnabled
+      ? setInterval(() => {
+          const nowMs = Date.now();
+          for (const c of demoStore.chargers.values()) {
+            c.lastSeenAtMs = nowMs;
+            if (c.opStatus === 'CHARGING') {
+              const nextKwh = (Number(c.lastTotalKwh) + 0.027).toFixed(3);
+              c.lastTotalKwh = nextKwh;
+            }
+          }
+        }, 15_000)
+      : null;
+
   const guardianTimer = setInterval(() => {
     void iotBridge.runPeriodicGuardianTick();
   }, GUARDIAN_TICK_INTERVAL_MS);
 
   const shutdown = async () => {
+    if (demoHeartbeatTimer) clearInterval(demoHeartbeatTimer);
     clearInterval(guardianTimer);
-    mqttClient.end(true);
+    mqttClient?.end(true);
     await app.close();
     if (dbHandle) await dbHandle.close();
     process.exit(0);
@@ -116,7 +142,7 @@ async function main() {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  await app.listen({ port, host: '0.0.0.0' });
+  await app.listen({ port, host: '127.0.0.1' });
 }
 
 void main();

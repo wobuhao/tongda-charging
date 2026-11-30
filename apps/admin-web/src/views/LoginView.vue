@@ -23,7 +23,7 @@
           type="info"
           :closable="false"
           title="仅 ADMIN / FINANCE 角色可登录后台"
-          description="方案 B 骨架阶段登录接口为预留契约（/api/v1/auth/admin/login），待服务端补齐后即可联通。"
+          description="本地演示账号：工号 TD999 / 姓名 李主管 / 密码 tdcharge-admin"
           show-icon
         />
         <el-button class="login__btn" type="primary" :loading="loading" @click="submit">登录</el-button>
