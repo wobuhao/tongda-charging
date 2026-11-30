@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  ADMIN_PERMISSIONS,
+  AUDIT_ACTION_TYPES,
   CHARGER_OP_STATUSES,
   DRIVER_TYPES,
   EMPLOYEE_ROLES,
@@ -141,3 +143,102 @@ export interface OrderDetailDto {
   endedAt: string | null;
   settledAt: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// 角色权限配置（RBAC）、后台账号、操作日志与外来访客充电契约
+// ---------------------------------------------------------------------------
+
+export const UpdateRolePermissionsRequestSchema = z.object({
+  roleName: z.string().trim().min(1).max(32).optional(),
+  description: z.string().trim().max(120).optional(),
+  permissions: z.array(z.enum(ADMIN_PERMISSIONS)),
+});
+export type UpdateRolePermissionsRequest = z.infer<typeof UpdateRolePermissionsRequestSchema>;
+
+export const UpsertAdminAccountRequestSchema = z.object({
+  username: z.string().trim().min(2).max(32).regex(/^[a-zA-Z0-9_.-]+$/, '账号仅支持字母、数字、点与下划线'),
+  displayName: z.string().trim().min(1).max(32),
+  role: z.enum(['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'OPERATOR']),
+  status: z.enum(EMPLOYEE_STATUSES).default('ACTIVE'),
+  password: z.string().min(6).max(64).optional(),
+});
+export type UpsertAdminAccountRequest = z.infer<typeof UpsertAdminAccountRequestSchema>;
+
+export interface RolePermissionDto {
+  roleCode: string;
+  roleName: string;
+  description: string;
+  isSystem: boolean;
+  permissions: (typeof ADMIN_PERMISSIONS)[number][];
+  updatedAt: string;
+}
+
+export interface AdminAccountDto {
+  id: number;
+  username: string;
+  displayName: string;
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'FINANCE' | 'OPERATOR';
+  status: (typeof EMPLOYEE_STATUSES)[number];
+  isBuiltin: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AuditLogDto {
+  id: number;
+  operatorId: number;
+  operatorName: string;
+  operatorAccount: string;
+  actionType: (typeof AUDIT_ACTION_TYPES)[number];
+  targetId: string;
+  beforeJson: unknown;
+  afterJson: unknown;
+  clientIp: string | null;
+  createdAt: string;
+}
+
+export const VisitorPolicySchema = z.object({
+  enabled: z.boolean(),
+  requirePassCode: z.boolean(),
+  pricingMode: z.enum(['SURCHARGE', 'FLAT']),
+  surchargeFen: z.number().int().min(0).max(500),
+  flatPriceFen: z.number().int().min(10).max(1000),
+  prepayAmountFen: z.number().int().min(100).max(50000),
+  maxDailyHours: z.number().int().min(1).max(24),
+  allowedChargerCodes: z.array(z.string().trim().min(1).max(32)),
+});
+export type VisitorPolicyDto = z.infer<typeof VisitorPolicySchema>;
+
+export const CreateVisitorPassRequestSchema = z.object({
+  visitorName: z.string().trim().min(1).max(32),
+  phone: z.string().trim().min(6).max(20),
+  companyName: z.string().trim().max(64).default(''),
+  plateNo: z.string().trim().max(16).nullable().optional(),
+  allowedChargerCode: z.string().trim().max(32).nullable().optional(),
+  validHours: z.number().int().min(1).max(168).default(24),
+  remark: z.string().trim().max(120).default(''),
+});
+export type CreateVisitorPassRequest = z.infer<typeof CreateVisitorPassRequestSchema>;
+
+export interface VisitorPassDto {
+  id: number;
+  passCode: string;
+  visitorName: string;
+  phone: string;
+  companyName: string;
+  plateNo: string | null;
+  allowedChargerCode: string | null;
+  status: 'ACTIVE' | 'USED' | 'EXPIRED' | 'REVOKED';
+  expiresAt: string;
+  issuedBy: string;
+  remark: string;
+  createdAt: string;
+}
+
+export const VisitorAuthRequestSchema = z.object({
+  visitorName: z.string().trim().min(1).max(32),
+  phone: z.string().trim().min(6).max(20),
+  plateNo: z.string().trim().max(16).optional(),
+  passCode: z.string().trim().max(16).optional(),
+});
+export type VisitorAuthRequest = z.infer<typeof VisitorAuthRequestSchema>;

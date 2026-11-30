@@ -62,9 +62,11 @@
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="form.role" style="width: 100%">
-            <el-option label="员工" value="EMPLOYEE" />
-            <el-option label="管理员" value="ADMIN" />
-            <el-option label="财务" value="FINANCE" />
+            <el-option label="员工（EMPLOYEE）" value="EMPLOYEE" />
+            <el-option label="外来访客（VISITOR）" value="VISITOR" />
+            <el-option label="现场运维（OPERATOR）" value="OPERATOR" />
+            <el-option label="财务专员（FINANCE）" value="FINANCE" />
+            <el-option label="园区管理员（ADMIN）" value="ADMIN" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -212,7 +214,14 @@ function readAsBase64(file: File): Promise<string> {
 }
 
 function roleText(role: EmployeeRole): string {
-  const map: Record<EmployeeRole, string> = { EMPLOYEE: '员工', ADMIN: '管理员', FINANCE: '财务' };
+  const map: Record<EmployeeRole, string> = {
+    SUPER_ADMIN: '超级管理员',
+    ADMIN: '园区管理员',
+    FINANCE: '财务专员',
+    OPERATOR: '现场运维',
+    EMPLOYEE: '内部员工',
+    VISITOR: '外来访客',
+  };
   return map[role];
 }
 

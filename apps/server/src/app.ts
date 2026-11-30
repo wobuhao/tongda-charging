@@ -1,13 +1,19 @@
 import Fastify from 'fastify';
 import { registerErrorHandler } from './modules/http.js';
 import { createJwtPrincipalResolver } from './modules/auth/jwt.js';
-import { createHeaderPrincipalResolver, type PrincipalResolver } from './modules/auth/rbac.js';
+import {
+  createHeaderPrincipalResolver,
+  type PermissionChecker,
+  type PrincipalResolver,
+} from './modules/auth/rbac.js';
 import { registerAdminRoutes } from './modules/admin/routes.js';
 import { registerWhitelistRoutes } from './modules/whitelist/routes.js';
 import { registerTariffRoutes } from './modules/tariff/routes.js';
 import { registerReportRoutes } from './modules/report/routes.js';
 import { registerCoreRoutes, type CoreRoutesDeps } from './modules/employee/routes.js';
-import type { AdminService } from './modules/admin/admin-service.js';
+import { registerPlatformRoutes } from './modules/platform/routes.js';
+import type { PlatformRepository } from './modules/platform/platform-repository.js';
+import type { AdminRepository, AdminService } from './modules/admin/admin-service.js';
 import type { WhitelistService } from './modules/whitelist/whitelist-service.js';
 import type { TariffService } from './modules/tariff/tariff-service.js';
 import type { MonthlyReportExportService } from './modules/report/export-service.js';
@@ -15,6 +21,9 @@ import type { MonthlyReportExportService } from './modules/report/export-service
 /** 管理后台 API 依赖（仓储与驱动实现由应用装配层注入，便于单测与多环境切换） */
 export interface AdminApiDependencies {
   resolvePrincipal?: PrincipalResolver;
+  checkPermission?: PermissionChecker;
+  auditRepo?: AdminRepository;
+  platformRepo?: PlatformRepository;
   adminService: AdminService;
   whitelistService: WhitelistService;
   tariffService: TariffService;
@@ -40,6 +49,17 @@ export function buildServer(options: BuildServerOptions = {}) {
       ? createJwtPrincipalResolver(jwtSecret)
       : createHeaderPrincipalResolver();
 
+  const platformRepo = options.adminApi?.platformRepo ?? options.coreApi?.platformRepo;
+  const checkPermission: PermissionChecker | undefined =
+    options.adminApi?.checkPermission ??
+    options.coreApi?.checkPermission ??
+    (platformRepo
+      ? async (role, perm) => {
+          const perms = await platformRepo.getRolePermissions(role);
+          return perms.includes(perm);
+        }
+      : undefined);
+
   app.get('/api/health', async () => {
     return {
       status: 'ok',
@@ -50,10 +70,29 @@ export function buildServer(options: BuildServerOptions = {}) {
 
   if (options.adminApi) {
     const resolvePrincipal = options.adminApi.resolvePrincipal ?? defaultResolver;
-    registerAdminRoutes(app, { resolvePrincipal, service: options.adminApi.adminService });
-    registerWhitelistRoutes(app, { resolvePrincipal, service: options.adminApi.whitelistService });
-    registerTariffRoutes(app, { resolvePrincipal, service: options.adminApi.tariffService });
-    registerReportRoutes(app, { resolvePrincipal, service: options.adminApi.reportService });
+    const auditRepo = options.adminApi.auditRepo ?? options.coreApi?.adminRepo;
+    registerAdminRoutes(app, {
+      resolvePrincipal,
+      checkPermission,
+      service: options.adminApi.adminService,
+    });
+    registerWhitelistRoutes(app, {
+      resolvePrincipal,
+      checkPermission,
+      auditRepo,
+      service: options.adminApi.whitelistService,
+    });
+    registerTariffRoutes(app, {
+      resolvePrincipal,
+      checkPermission,
+      auditRepo,
+      service: options.adminApi.tariffService,
+    });
+    registerReportRoutes(app, {
+      resolvePrincipal,
+      checkPermission,
+      service: options.adminApi.reportService,
+    });
   }
 
   if (options.coreApi) {
@@ -62,7 +101,22 @@ export function buildServer(options: BuildServerOptions = {}) {
       ...options.coreApi,
       jwtSecret,
       resolvePrincipal,
+      checkPermission,
+      platformRepo,
     });
+
+    if (platformRepo && checkPermission) {
+      registerPlatformRoutes(app, {
+        jwtSecret,
+        resolvePrincipal,
+        checkPermission,
+        platformRepo,
+        adminRepo: options.coreApi.adminRepo,
+        whitelistRepo: options.coreApi.whitelistRepo,
+        tariffService: options.coreApi.tariffService,
+        now: options.coreApi.now,
+      });
+    }
   }
 
   return app;

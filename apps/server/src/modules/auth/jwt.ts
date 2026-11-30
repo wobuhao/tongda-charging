@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { EmployeeRole } from '@tdcharge/shared';
+import { EMPLOYEE_ROLES, type EmployeeRole } from '@tdcharge/shared';
 import type { AuthenticatedPrincipal, PrincipalResolver } from './rbac.js';
 
 export interface JwtPayload {
@@ -63,13 +63,14 @@ export function verifyJwt(
       parsed.sub <= 0 ||
       typeof parsed.exp !== 'number' ||
       parsed.exp <= nowSec ||
-      (parsed.role !== 'EMPLOYEE' && parsed.role !== 'ADMIN' && parsed.role !== 'FINANCE')
+      typeof parsed.role !== 'string' ||
+      !(EMPLOYEE_ROLES as readonly string[]).includes(parsed.role)
     ) {
       return null;
     }
     return {
       operatorId: parsed.sub,
-      role: parsed.role,
+      role: parsed.role as EmployeeRole,
       empNo: typeof parsed.empNo === 'string' ? parsed.empNo : '',
       empName: typeof parsed.empName === 'string' ? parsed.empName : '',
     };

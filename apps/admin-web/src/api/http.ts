@@ -1,4 +1,9 @@
-import { API_V1_PREFIX, type EmployeeRole } from '@tdcharge/shared';
+import {
+  API_V1_PREFIX,
+  DEFAULT_ROLE_PERMISSIONS,
+  type AdminPermission,
+  type EmployeeRole,
+} from '@tdcharge/shared';
 
 /** 登录态存储键 */
 export const TOKEN_STORAGE_KEY = 'tdcharge.admin.token';
@@ -7,9 +12,26 @@ const SESSION_STORAGE_KEY = 'tdcharge.admin.session';
 /** 后台登录会话 */
 export interface AdminSession {
   token: string;
+  username?: string;
   empNo: string;
   empName: string;
   role: EmployeeRole;
+  deptName?: string;
+  permissions?: AdminPermission[];
+}
+
+export function getSessionPermissions(session: AdminSession | null): readonly AdminPermission[] {
+  if (!session) return [];
+  if (session.role === 'SUPER_ADMIN') return DEFAULT_ROLE_PERMISSIONS.SUPER_ADMIN ?? [];
+  if (Array.isArray(session.permissions)) return session.permissions;
+  return DEFAULT_ROLE_PERMISSIONS[session.role] ?? [];
+}
+
+export function hasSessionPermission(
+  session: AdminSession | null,
+  permission: AdminPermission
+): boolean {
+  return getSessionPermissions(session).includes(permission);
 }
 
 export class HttpError extends Error {

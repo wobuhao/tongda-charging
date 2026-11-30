@@ -1,28 +1,53 @@
 import { Decimal } from 'decimal.js';
 import { and, desc, eq, gte, inArray, lt } from 'drizzle-orm';
+import type mysql from 'mysql2/promise';
 import {
   CHARGER_ONLINE_WINDOW_MS,
   DEFAULT_PREPAY_AMOUNT_FEN,
+  DEFAULT_ROLE_PERMISSIONS,
+  type AdminAccountDto,
+  type AdminPermission,
+  type AuditActionType,
+  type AuditLogDto,
   type ChargerOpStatus,
+  type CreateVisitorPassRequest,
   type DriverType,
   type EmployeeRole,
   type EmployeeStatus,
   type OrderStatus,
   type RelayState,
+  type RolePermissionDto,
   type StopReason,
+  type UpdateRolePermissionsRequest,
+  type UpsertAdminAccountRequest,
   type UpsertEmployeeRequest,
+  type VisitorPassDto,
+  type VisitorPolicyDto,
 } from '@tdcharge/shared';
 import { matchTariffSlot, type RawMeterSnapshot } from '../billing/time-slice-calculator.js';
 import type { TongdaMysqlDb } from '../db/client.js';
 import {
+  adminAccounts,
+  adminRolePermissions,
   chargers,
   chargingOrders,
   employees,
   meterMinuteSnapshots,
   systemAuditLogs,
   tariffConfigs,
+  visitorPasses,
+  visitorPolicies,
 } from '../db/schema.js';
 import type { AdminAuditEntry, AdminChargerMonitorDto } from '../modules/admin/admin-service.js';
+import { hashPassword } from '../modules/auth/password.js';
+import { HttpError } from '../modules/auth/rbac.js';
+import {
+  DEFAULT_ROLE_META,
+  DEFAULT_VISITOR_POLICY,
+  type AdminAccountWithHash,
+  type AuditLogFilter,
+  type VisitorPassFilter,
+} from '../modules/platform/platform-repository.js';
 import type { MonthlyReportRow, ReportQueryWindow } from '../modules/report/export-service.js';
 import type { TariffConfigRecord } from '../modules/tariff/tariff-service.js';
 import type { EmployeeRecord, WhitelistListFilter } from '../modules/whitelist/whitelist-service.js';
@@ -40,7 +65,69 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
     private readonly now: () => number = () => Date.now()
   ) {}
 
-  /** 若空库则初始化通达集团 3+1 台桩台账与首版光伏分时电价 */
+  /** 确保 RBAC、后台账号与访客充电扩展表存在（兼容已有 MySQL 库热升级） */
+  async ensureExtendedSchema(pool: mysql.Pool): Promise<void> {
+    const ddlStatements = [
+      `CREATE TABLE IF NOT EXISTS \`admin_role_permissions\` (
+        \`role_code\` VARCHAR(24) NOT NULL,
+        \`role_name\` VARCHAR(32) NOT NULL,
+        \`description\` VARCHAR(120) NOT NULL DEFAULT '',
+        \`is_system\` TINYINT(1) NOT NULL DEFAULT 1,
+        \`permissions_json\` JSON NOT NULL,
+        \`updated_at\` DATETIME(3) NOT NULL,
+        PRIMARY KEY (\`role_code\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+      `CREATE TABLE IF NOT EXISTS \`admin_accounts\` (
+        \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        \`username\` VARCHAR(32) NOT NULL,
+        \`display_name\` VARCHAR(32) NOT NULL,
+        \`password_hash\` VARCHAR(255) NOT NULL,
+        \`role\` VARCHAR(24) NOT NULL DEFAULT 'ADMIN',
+        \`status\` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+        \`is_builtin\` TINYINT(1) NOT NULL DEFAULT 0,
+        \`last_login_at\` DATETIME(3) NULL,
+        \`created_at\` DATETIME(3) NOT NULL,
+        \`updated_at\` DATETIME(3) NOT NULL,
+        PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`uk_admin_username\` (\`username\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+      `CREATE TABLE IF NOT EXISTS \`visitor_policies\` (
+        \`id\` TINYINT UNSIGNED NOT NULL,
+        \`enabled\` TINYINT(1) NOT NULL DEFAULT 1,
+        \`require_pass_code\` TINYINT(1) NOT NULL DEFAULT 0,
+        \`pricing_mode\` VARCHAR(16) NOT NULL DEFAULT 'SURCHARGE',
+        \`surcharge_fen\` INT UNSIGNED NOT NULL DEFAULT 40,
+        \`flat_price_fen\` INT UNSIGNED NOT NULL DEFAULT 120,
+        \`prepay_amount_fen\` INT UNSIGNED NOT NULL DEFAULT 5000,
+        \`max_daily_hours\` TINYINT UNSIGNED NOT NULL DEFAULT 6,
+        \`allowed_chargers_json\` JSON NOT NULL,
+        \`updated_at\` DATETIME(3) NOT NULL,
+        PRIMARY KEY (\`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+      `CREATE TABLE IF NOT EXISTS \`visitor_passes\` (
+        \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        \`pass_code\` VARCHAR(16) NOT NULL,
+        \`visitor_name\` VARCHAR(32) NOT NULL,
+        \`phone\` VARCHAR(20) NOT NULL,
+        \`company_name\` VARCHAR(64) NOT NULL DEFAULT '',
+        \`plate_no\` VARCHAR(16) NULL,
+        \`allowed_charger_code\` VARCHAR(32) NULL,
+        \`status\` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+        \`expires_at\` DATETIME(3) NOT NULL,
+        \`issued_by\` VARCHAR(32) NOT NULL,
+        \`remark\` VARCHAR(120) NOT NULL DEFAULT '',
+        \`created_at\` DATETIME(3) NOT NULL,
+        PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`uk_visitor_pass_code\` (\`pass_code\`),
+        KEY \`idx_visitor_status_exp\` (\`status\`, \`expires_at\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+    ];
+    for (const ddl of ddlStatements) {
+      await pool.query(ddl);
+    }
+  }
+
+  /** 若空库则初始化通达集团 3+1 台桩台账、首版光伏分时电价、默认角色权限与超管账号 admin/admin123 */
   async seedIfEmpty(nowMs: number = this.now()): Promise<void> {
     const existingChargers = await this.db.select({ id: chargers.id }).from(chargers).limit(1);
     if (existingChargers.length === 0) {
@@ -112,6 +199,104 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
         updatedBy: 1,
         effectiveFrom: new Date(nowMs),
       });
+    }
+
+    const ts = new Date(nowMs);
+    const existingRoles = await this.db
+      .select({ roleCode: adminRolePermissions.roleCode })
+      .from(adminRolePermissions)
+      .limit(1);
+    if (existingRoles.length === 0) {
+      await this.db.insert(adminRolePermissions).values(
+        DEFAULT_ROLE_META.map((m) => ({
+          roleCode: m.roleCode,
+          roleName: m.roleName,
+          description: m.description,
+          isSystem: true,
+          permissionsJson: [...(DEFAULT_ROLE_PERMISSIONS[m.roleCode] ?? [])],
+          updatedAt: ts,
+        }))
+      );
+    }
+
+    const existingSuperAdmin = await this.db
+      .select({ id: adminAccounts.id })
+      .from(adminAccounts)
+      .where(eq(adminAccounts.username, 'admin'))
+      .limit(1);
+    if (existingSuperAdmin.length === 0) {
+      await this.db.insert(adminAccounts).values({
+        username: 'admin',
+        displayName: '系统超级管理员',
+        passwordHash: hashPassword('admin123'),
+        role: 'SUPER_ADMIN',
+        status: 'ACTIVE',
+        isBuiltin: true,
+        lastLoginAt: null,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+
+    const existingVisitorPolicy = await this.db
+      .select({ id: visitorPolicies.id })
+      .from(visitorPolicies)
+      .where(eq(visitorPolicies.id, 1))
+      .limit(1);
+    if (existingVisitorPolicy.length === 0) {
+      await this.db.insert(visitorPolicies).values({
+        id: 1,
+        enabled: DEFAULT_VISITOR_POLICY.enabled,
+        requirePassCode: DEFAULT_VISITOR_POLICY.requirePassCode,
+        pricingMode: DEFAULT_VISITOR_POLICY.pricingMode,
+        surchargeFen: DEFAULT_VISITOR_POLICY.surchargeFen,
+        flatPriceFen: DEFAULT_VISITOR_POLICY.flatPriceFen,
+        prepayAmountFen: DEFAULT_VISITOR_POLICY.prepayAmountFen,
+        maxDailyHours: DEFAULT_VISITOR_POLICY.maxDailyHours,
+        allowedChargersJson: [...DEFAULT_VISITOR_POLICY.allowedChargerCodes],
+        updatedAt: ts,
+      });
+    }
+
+    const existingPass = await this.db.select({ id: visitorPasses.id }).from(visitorPasses).limit(1);
+    if (existingPass.length === 0) {
+      await this.db.insert(visitorPasses).values({
+        passCode: 'TDV2026',
+        visitorName: '王经理',
+        phone: '13900008866',
+        companyName: '川渝光伏维保合作单位',
+        plateNo: '川AD99201',
+        allowedChargerCode: 'TD-AC03',
+        status: 'ACTIVE',
+        expiresAt: new Date(nowMs + 72 * 3600_000),
+        issuedBy: 'admin',
+        remark: '现场设备巡检临时充电授权',
+        createdAt: ts,
+      });
+    }
+
+    const existingAudit = await this.db.select({ id: systemAuditLogs.id }).from(systemAuditLogs).limit(1);
+    if (existingAudit.length === 0) {
+      await this.db.insert(systemAuditLogs).values([
+        {
+          operatorId: 1,
+          actionType: 'TARIFF_UPDATE',
+          targetId: 'tariff_v1',
+          beforeJson: null,
+          afterJson: { versionNo: 1, pvPriceFen: 50, gridPriceFen: 90 },
+          clientIp: '127.0.0.1',
+          createdAt: new Date(nowMs - 3600_000),
+        },
+        {
+          operatorId: 1,
+          actionType: 'VISITOR_CONFIG',
+          targetId: 'visitor_policy',
+          beforeJson: null,
+          afterJson: { enabled: true, pricingMode: 'SURCHARGE', surchargeFen: 40 },
+          clientIp: '127.0.0.1',
+          createdAt: new Date(nowMs - 1800_000),
+        },
+      ]);
     }
   }
 
@@ -701,5 +886,367 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
       meterCheckedOrders: a.meterCheckedOrders,
       meterAbnormalOrders: a.meterAbnormalOrders,
     }));
+  }
+
+  // --- PlatformRepository (RBAC / Admin Accounts / Audit Logs / Visitors) ---
+  async listRoles(): Promise<RolePermissionDto[]> {
+    const rows = await this.db.select().from(adminRolePermissions);
+    const order = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'OPERATOR'];
+    return rows
+      .map((r) => ({
+        roleCode: r.roleCode,
+        roleName: r.roleName,
+        description: r.description,
+        isSystem: r.isSystem,
+        permissions: Array.isArray(r.permissionsJson) ? r.permissionsJson : [],
+        updatedAt: r.updatedAt.toISOString(),
+      }))
+      .sort((a, b) => {
+        const ia = order.indexOf(a.roleCode);
+        const ib = order.indexOf(b.roleCode);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+  }
+
+  async getRolePermissions(roleCode: EmployeeRole): Promise<AdminPermission[]> {
+    const [row] = await this.db
+      .select()
+      .from(adminRolePermissions)
+      .where(eq(adminRolePermissions.roleCode, roleCode))
+      .limit(1);
+    if (row && Array.isArray(row.permissionsJson)) return [...row.permissionsJson];
+    return [...(DEFAULT_ROLE_PERMISSIONS[roleCode] ?? [])];
+  }
+
+  async updateRolePermissions(
+    roleCode: string,
+    input: UpdateRolePermissionsRequest
+  ): Promise<RolePermissionDto> {
+    const [existing] = await this.db
+      .select()
+      .from(adminRolePermissions)
+      .where(eq(adminRolePermissions.roleCode, roleCode))
+      .limit(1);
+    if (!existing) throw new HttpError(404, `未找到角色: ${roleCode}`);
+    const perms = new Set<AdminPermission>(input.permissions);
+    if (roleCode === 'SUPER_ADMIN') {
+      perms.add('rbac:manage');
+      perms.add('dashboard:view');
+    }
+    const nowDate = new Date(this.now());
+    const nextRoleName = input.roleName ?? existing.roleName;
+    const nextDesc = input.description ?? existing.description;
+    const nextPerms = [...perms];
+    await this.db
+      .update(adminRolePermissions)
+      .set({
+        roleName: nextRoleName,
+        description: nextDesc,
+        permissionsJson: nextPerms,
+        updatedAt: nowDate,
+      })
+      .where(eq(adminRolePermissions.roleCode, roleCode));
+    return {
+      roleCode,
+      roleName: nextRoleName,
+      description: nextDesc,
+      isSystem: existing.isSystem,
+      permissions: nextPerms,
+      updatedAt: nowDate.toISOString(),
+    };
+  }
+
+  private mapAdminAccountDto(row: typeof adminAccounts.$inferSelect): AdminAccountDto {
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.displayName,
+      role: row.role as AdminAccountDto['role'],
+      status: row.status as AdminAccountDto['status'],
+      isBuiltin: row.isBuiltin,
+      lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  async listAdminAccounts(): Promise<AdminAccountDto[]> {
+    const rows = await this.db.select().from(adminAccounts).orderBy(adminAccounts.id);
+    return rows.map((r) => this.mapAdminAccountDto(r));
+  }
+
+  async findAdminAccountByUsername(username: string): Promise<AdminAccountWithHash | null> {
+    const [row] = await this.db
+      .select()
+      .from(adminAccounts)
+      .where(eq(adminAccounts.username, username))
+      .limit(1);
+    if (!row) return null;
+    return {
+      ...this.mapAdminAccountDto(row),
+      passwordHash: row.passwordHash,
+    };
+  }
+
+  async upsertAdminAccount(
+    input: UpsertAdminAccountRequest,
+    passwordHash?: string
+  ): Promise<AdminAccountDto> {
+    const [existing] = await this.db
+      .select()
+      .from(adminAccounts)
+      .where(eq(adminAccounts.username, input.username))
+      .limit(1);
+    const nowDate = new Date(this.now());
+    if (existing) {
+      if (existing.isBuiltin && input.status === 'DISABLED') {
+        throw new HttpError(400, '内置超级管理员账号不可停用');
+      }
+      if (existing.isBuiltin && input.role !== 'SUPER_ADMIN') {
+        throw new HttpError(400, '内置超级管理员角色不可降级');
+      }
+      await this.db
+        .update(adminAccounts)
+        .set({
+          displayName: input.displayName,
+          role: input.role,
+          status: input.status,
+          passwordHash: passwordHash ?? existing.passwordHash,
+          updatedAt: nowDate,
+        })
+        .where(eq(adminAccounts.username, input.username));
+    } else {
+      if (!passwordHash) throw new HttpError(400, '新建后台账号必须设置初始密码');
+      await this.db.insert(adminAccounts).values({
+        username: input.username,
+        displayName: input.displayName,
+        passwordHash,
+        role: input.role,
+        status: input.status,
+        isBuiltin: false,
+        lastLoginAt: null,
+        createdAt: nowDate,
+        updatedAt: nowDate,
+      });
+    }
+    const [saved] = await this.db
+      .select()
+      .from(adminAccounts)
+      .where(eq(adminAccounts.username, input.username))
+      .limit(1);
+    if (!saved) throw new Error(`保存后台账号失败: ${input.username}`);
+    return this.mapAdminAccountDto(saved);
+  }
+
+  async touchAdminAccountLogin(username: string, nowMs: number): Promise<void> {
+    const ts = new Date(nowMs);
+    await this.db
+      .update(adminAccounts)
+      .set({ lastLoginAt: ts, updatedAt: ts })
+      .where(eq(adminAccounts.username, username));
+  }
+
+  async listAuditLogs(filter: AuditLogFilter = {}): Promise<AuditLogDto[]> {
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
+    const rows = filter.actionType
+      ? await this.db
+          .select()
+          .from(systemAuditLogs)
+          .where(eq(systemAuditLogs.actionType, filter.actionType))
+          .orderBy(desc(systemAuditLogs.createdAt), desc(systemAuditLogs.id))
+          .limit(limit)
+      : await this.db
+          .select()
+          .from(systemAuditLogs)
+          .orderBy(desc(systemAuditLogs.createdAt), desc(systemAuditLogs.id))
+          .limit(limit);
+
+    const [empRows, adminRows] = await Promise.all([
+      this.db.select({ id: employees.id, empNo: employees.empNo, empName: employees.empName }).from(employees),
+      this.db
+        .select({ id: adminAccounts.id, username: adminAccounts.username, displayName: adminAccounts.displayName })
+        .from(adminAccounts),
+    ]);
+    const empById = new Map(empRows.map((e) => [e.id, e]));
+    const adminById = new Map(adminRows.map((a) => [a.id, a]));
+    const kw = filter.keyword?.trim().toLowerCase();
+
+    return rows
+      .map((r) => {
+        const afterObj = (r.afterJson && typeof r.afterJson === 'object' ? r.afterJson : null) as
+          | { operatorName?: string; operatorAccount?: string }
+          | null;
+        const adm = adminById.get(r.operatorId);
+        const emp = empById.get(r.operatorId);
+        const operatorName =
+          afterObj?.operatorName ?? adm?.displayName ?? emp?.empName ?? `操作员#${r.operatorId}`;
+        const operatorAccount =
+          afterObj?.operatorAccount ?? adm?.username ?? emp?.empNo ?? String(r.operatorId);
+        return {
+          id: r.id,
+          operatorId: r.operatorId,
+          operatorName,
+          operatorAccount,
+          actionType: r.actionType as AuditActionType,
+          targetId: r.targetId,
+          beforeJson: r.beforeJson,
+          afterJson: r.afterJson,
+          clientIp: r.clientIp,
+          createdAt: r.createdAt.toISOString(),
+        };
+      })
+      .filter((log) => {
+        if (!kw) return true;
+        return (
+          log.operatorName.toLowerCase().includes(kw) ||
+          log.operatorAccount.toLowerCase().includes(kw) ||
+          log.targetId.toLowerCase().includes(kw) ||
+          JSON.stringify(log.afterJson ?? '').toLowerCase().includes(kw)
+        );
+      });
+  }
+
+  async getVisitorPolicy(): Promise<VisitorPolicyDto> {
+    const [row] = await this.db.select().from(visitorPolicies).where(eq(visitorPolicies.id, 1)).limit(1);
+    if (!row) {
+      return {
+        ...DEFAULT_VISITOR_POLICY,
+        allowedChargerCodes: [...DEFAULT_VISITOR_POLICY.allowedChargerCodes],
+      };
+    }
+    return {
+      enabled: row.enabled,
+      requirePassCode: row.requirePassCode,
+      pricingMode: row.pricingMode === 'FLAT' ? 'FLAT' : 'SURCHARGE',
+      surchargeFen: row.surchargeFen,
+      flatPriceFen: row.flatPriceFen,
+      prepayAmountFen: row.prepayAmountFen,
+      maxDailyHours: row.maxDailyHours,
+      allowedChargerCodes: Array.isArray(row.allowedChargersJson) ? row.allowedChargersJson : [],
+    };
+  }
+
+  async updateVisitorPolicy(policy: VisitorPolicyDto): Promise<VisitorPolicyDto> {
+    const nowDate = new Date(this.now());
+    const [existing] = await this.db
+      .select({ id: visitorPolicies.id })
+      .from(visitorPolicies)
+      .where(eq(visitorPolicies.id, 1))
+      .limit(1);
+    if (existing) {
+      await this.db
+        .update(visitorPolicies)
+        .set({
+          enabled: policy.enabled,
+          requirePassCode: policy.requirePassCode,
+          pricingMode: policy.pricingMode,
+          surchargeFen: policy.surchargeFen,
+          flatPriceFen: policy.flatPriceFen,
+          prepayAmountFen: policy.prepayAmountFen,
+          maxDailyHours: policy.maxDailyHours,
+          allowedChargersJson: [...policy.allowedChargerCodes],
+          updatedAt: nowDate,
+        })
+        .where(eq(visitorPolicies.id, 1));
+    } else {
+      await this.db.insert(visitorPolicies).values({
+        id: 1,
+        enabled: policy.enabled,
+        requirePassCode: policy.requirePassCode,
+        pricingMode: policy.pricingMode,
+        surchargeFen: policy.surchargeFen,
+        flatPriceFen: policy.flatPriceFen,
+        prepayAmountFen: policy.prepayAmountFen,
+        maxDailyHours: policy.maxDailyHours,
+        allowedChargersJson: [...policy.allowedChargerCodes],
+        updatedAt: nowDate,
+      });
+    }
+    return this.getVisitorPolicy();
+  }
+
+  private mapVisitorPass(row: typeof visitorPasses.$inferSelect): VisitorPassDto {
+    const nowMs = this.now();
+    const rawStatus = row.status as VisitorPassDto['status'];
+    const status = rawStatus === 'ACTIVE' && row.expiresAt.getTime() < nowMs ? 'EXPIRED' : rawStatus;
+    return {
+      id: row.id,
+      passCode: row.passCode,
+      visitorName: row.visitorName,
+      phone: row.phone,
+      companyName: row.companyName,
+      plateNo: row.plateNo,
+      allowedChargerCode: row.allowedChargerCode,
+      status,
+      expiresAt: row.expiresAt.toISOString(),
+      issuedBy: row.issuedBy,
+      remark: row.remark,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  async listVisitorPasses(filter: VisitorPassFilter = {}): Promise<VisitorPassDto[]> {
+    const rows = await this.db
+      .select()
+      .from(visitorPasses)
+      .orderBy(desc(visitorPasses.createdAt), desc(visitorPasses.id));
+    const kw = filter.keyword?.trim().toLowerCase();
+    return rows
+      .map((r) => this.mapVisitorPass(r))
+      .filter((p) => {
+        if (filter.status && p.status !== filter.status) return false;
+        if (kw) {
+          return (
+            p.passCode.toLowerCase().includes(kw) ||
+            p.visitorName.toLowerCase().includes(kw) ||
+            p.phone.includes(kw) ||
+            p.companyName.toLowerCase().includes(kw) ||
+            (p.plateNo ?? '').toLowerCase().includes(kw)
+          );
+        }
+        return true;
+      });
+  }
+
+  async findVisitorPassByCode(passCode: string): Promise<VisitorPassDto | null> {
+    const [row] = await this.db
+      .select()
+      .from(visitorPasses)
+      .where(eq(visitorPasses.passCode, passCode.trim().toUpperCase()))
+      .limit(1);
+    return row ? this.mapVisitorPass(row) : null;
+  }
+
+  async createVisitorPass(input: CreateVisitorPassRequest, issuedBy: string): Promise<VisitorPassDto> {
+    const nowMs = this.now();
+    const code = `TDV${Math.floor(1000 + Math.random() * 9000)}`;
+    const nowDate = new Date(nowMs);
+    const expiresAt = new Date(nowMs + (input.validHours ?? 24) * 3600_000);
+    await this.db.insert(visitorPasses).values({
+      passCode: code,
+      visitorName: input.visitorName,
+      phone: input.phone,
+      companyName: input.companyName ?? '',
+      plateNo: input.plateNo ?? null,
+      allowedChargerCode: input.allowedChargerCode || null,
+      status: 'ACTIVE',
+      expiresAt,
+      issuedBy,
+      remark: input.remark ?? '',
+      createdAt: nowDate,
+    });
+    const saved = await this.findVisitorPassByCode(code);
+    if (!saved) throw new Error(`生成访客通行码失败: ${code}`);
+    return saved;
+  }
+
+  async revokeVisitorPass(passCode: string): Promise<VisitorPassDto> {
+    const code = passCode.trim().toUpperCase();
+    const existing = await this.findVisitorPassByCode(code);
+    if (!existing) throw new HttpError(404, `未找到访客通行码: ${passCode}`);
+    await this.db
+      .update(visitorPasses)
+      .set({ status: 'REVOKED' })
+      .where(eq(visitorPasses.passCode, code));
+    return { ...existing, status: 'REVOKED' };
   }
 }

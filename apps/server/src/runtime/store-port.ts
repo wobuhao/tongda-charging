@@ -2,6 +2,7 @@ import type { DriverType, RelayState } from '@tdcharge/shared';
 import type { RawMeterSnapshot } from '../billing/time-slice-calculator.js';
 import type { AdminChargerMonitorDto, AdminRepository } from '../modules/admin/admin-service.js';
 import type { EmployeeOrderStore } from '../modules/employee/routes.js';
+import type { PlatformRepository } from '../modules/platform/platform-repository.js';
 import type { ReportRepository } from '../modules/report/export-service.js';
 import type { TariffRepository } from '../modules/tariff/tariff-service.js';
 import type { WhitelistRepository } from '../modules/whitelist/whitelist-service.js';
@@ -29,6 +30,7 @@ export interface TongdaRuntimeStore
     WhitelistRepository,
     TariffRepository,
     ReportRepository,
+    PlatformRepository,
     Omit<OrderLifecycleRepository, 'getCharger'>,
     EmployeeOrderStore {
   getCharger(chargerId: number): Promise<(AdminChargerMonitorDto & ChargerStateRecord) | null>;

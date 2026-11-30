@@ -1,20 +1,40 @@
 import {
   ADMIN_CONSOLE_ROLES,
   adminAbnormalOrdersPath,
+  adminAccountItemPath,
+  adminAccountsPath,
+  adminAuditLogsPath,
   adminChargersPath,
   adminEmergencySwitchPath,
   adminMonthlyReportDownloadPath,
   adminMonthlyReportPath,
+  adminRolePermissionsPath,
+  adminRolesPath,
   adminSettleOrderPath,
   adminTariffPath,
+  adminVisitorPassRevokePath,
+  adminVisitorPassesPath,
+  adminVisitorPolicyPath,
   adminWhitelistImportPath,
   adminWhitelistItemPath,
   adminWhitelistPath,
+  visitorAuthPath,
+  type AdminAccountDto,
+  type AdminPermission,
+  type AuditLogDto,
   type ChargerSummaryDto,
+  type CreateVisitorPassRequest,
   type EmployeeRole,
   type EmployeeStatus,
+  type RolePermissionDto,
+  type TariffSlot,
+  type UpdateRolePermissionsRequest,
   type UpdateTariffRequest,
+  type UpsertAdminAccountRequest,
   type UpsertEmployeeRequest,
+  type VisitorAuthRequest,
+  type VisitorPassDto,
+  type VisitorPolicyDto,
 } from '@tdcharge/shared';
 import { httpDownload, httpRequest, type AdminSession } from './http';
 
@@ -36,16 +56,31 @@ export function canManageAdmin(role: EmployeeRole | null | undefined): boolean {
 // 登录鉴权
 // ---------------------------------------------------------------------------
 
-/**
- * 后台登录。方案 B 预留接口：服务端 `/auth/admin/login` 尚未实现，
- * 骨架阶段先按此契约接入，待后端补齐后即可直接联通。
- */
-export function adminLogin(empNo: string, empName: string, password: string): Promise<AdminSession> {
+export function adminLogin(
+  account: string,
+  password: string,
+  empName?: string
+): Promise<AdminSession> {
   return httpRequest<AdminSession>('/auth/admin/login', {
     method: 'POST',
     auth: false,
-    body: { empNo, empName, password },
+    body: {
+      username: account,
+      empNo: account,
+      empName: empName?.trim() || undefined,
+      password,
+    },
   });
+}
+
+export function fetchCurrentProfile(): Promise<{
+  operatorId: number;
+  empNo: string;
+  empName: string;
+  role: EmployeeRole;
+  permissions: AdminPermission[];
+}> {
+  return httpRequest('/auth/me');
 }
 
 // ---------------------------------------------------------------------------
@@ -221,4 +256,119 @@ export function settleAbnormalOrder(
     adminSettleOrderPath(orderNo),
     { method: 'POST', body: { endKwh, remark } }
   );
+}
+
+// ---------------------------------------------------------------------------
+// 操作日志
+// ---------------------------------------------------------------------------
+
+export function fetchAuditLogs(query?: {
+  actionType?: string;
+  keyword?: string;
+  limit?: number;
+}): Promise<{ items: AuditLogDto[]; total: number }> {
+  return httpRequest<{ items: AuditLogDto[]; total: number }>(adminAuditLogsPath(query));
+}
+
+// ---------------------------------------------------------------------------
+// 角色权限配置与后台账号管理
+// ---------------------------------------------------------------------------
+
+export function fetchRoles(): Promise<{ items: RolePermissionDto[]; total: number }> {
+  return httpRequest<{ items: RolePermissionDto[]; total: number }>(adminRolesPath());
+}
+
+export function updateRolePermissions(
+  roleCode: string,
+  payload: UpdateRolePermissionsRequest
+): Promise<RolePermissionDto> {
+  return httpRequest<RolePermissionDto>(adminRolePermissionsPath(roleCode), {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function fetchAdminAccounts(): Promise<{ items: AdminAccountDto[]; total: number }> {
+  return httpRequest<{ items: AdminAccountDto[]; total: number }>(adminAccountsPath());
+}
+
+export function createAdminAccount(payload: UpsertAdminAccountRequest): Promise<AdminAccountDto> {
+  return httpRequest<AdminAccountDto>(adminAccountsPath(), {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateAdminAccount(
+  username: string,
+  payload: UpsertAdminAccountRequest
+): Promise<AdminAccountDto> {
+  return httpRequest<AdminAccountDto>(adminAccountItemPath(username), {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 外来访客充电配置、临时通行证与扫码鉴权测试
+// ---------------------------------------------------------------------------
+
+export interface VisitorPolicyResponse {
+  policy: VisitorPolicyDto;
+  previewSlots: TariffSlot[];
+}
+
+export function fetchVisitorPolicy(): Promise<VisitorPolicyResponse> {
+  return httpRequest<VisitorPolicyResponse>(adminVisitorPolicyPath());
+}
+
+export function updateVisitorPolicy(payload: VisitorPolicyDto): Promise<VisitorPolicyResponse> {
+  return httpRequest<VisitorPolicyResponse>(adminVisitorPolicyPath(), {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function fetchVisitorPasses(query?: {
+  status?: string;
+  keyword?: string;
+}): Promise<{ items: VisitorPassDto[]; total: number }> {
+  return httpRequest<{ items: VisitorPassDto[]; total: number }>(adminVisitorPassesPath(query));
+}
+
+export function createVisitorPass(payload: CreateVisitorPassRequest): Promise<VisitorPassDto> {
+  return httpRequest<VisitorPassDto>(adminVisitorPassesPath(), {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function revokeVisitorPass(passCode: string): Promise<VisitorPassDto> {
+  return httpRequest<VisitorPassDto>(adminVisitorPassRevokePath(passCode), {
+    method: 'POST',
+  });
+}
+
+export function testVisitorAuth(payload: VisitorAuthRequest): Promise<{
+  token: string;
+  profile: {
+    empNo: string;
+    empName: string;
+    phone: string;
+    companyName: string;
+    plateNo: string | null;
+    role: 'VISITOR';
+  };
+  policy: {
+    prepayAmountFen: number;
+    maxDailyHours: number;
+    allowedChargerCodes: string[];
+    timeSlots: TariffSlot[];
+  };
+}> {
+  return httpRequest(visitorAuthPath(), {
+    method: 'POST',
+    auth: false,
+    body: payload,
+  });
 }

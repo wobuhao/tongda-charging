@@ -46,6 +46,7 @@ async function createRuntimeStoreFromEnv(): Promise<{
     }
     const dbHandle = createMysqlDb(dbUrl);
     const store = new DrizzleMysqlTongdaStore(dbHandle.db);
+    await store.ensureExtendedSchema(dbHandle.pool);
     await store.seedIfEmpty();
     return { store, demoStore: null, dbHandle };
   }
@@ -100,9 +101,18 @@ async function main() {
 
   const app = buildServer({
     jwtSecret,
-    adminApi: { resolvePrincipal, adminService, whitelistService, tariffService, reportService },
+    adminApi: {
+      resolvePrincipal,
+      auditRepo: store,
+      platformRepo: store,
+      adminService,
+      whitelistService,
+      tariffService,
+      reportService,
+    },
     coreApi: {
       resolvePrincipal,
+      platformRepo: store,
       whitelistRepo: store,
       adminRepo: store,
       tariffService,
@@ -112,20 +122,49 @@ async function main() {
     },
   });
 
-  // 演示模式下每 15 秒刷新模拟心跳并轻微累加 02 号桩表底，确保前端实时看板动态鲜活
-  const demoHeartbeatTimer =
-    demoStore && !mqttEnabled
-      ? setInterval(() => {
-          const nowMs = Date.now();
-          for (const c of demoStore.chargers.values()) {
-            c.lastSeenAtMs = nowMs;
-            if (c.opStatus === 'CHARGING') {
-              const nextKwh = (Number(c.lastTotalKwh) + 0.027).toFixed(3);
-              c.lastTotalKwh = nextKwh;
-            }
-          }
-        }, 15_000)
-      : null;
+  // 未接真实 MQTT 硬件时，每 5 秒刷新模拟心跳并平滑波动 02 号桩充电功率与表底（兼容 memory 与 mysql 模式）
+  const runDemoTelemetryTick = async () => {
+    try {
+      const nowMs = Date.now();
+      const list = await store.listChargers();
+      for (const c of list) {
+        const isCharging = c.opStatus === 'CHARGING' || c.relayState === 'CLOSED';
+        if (isCharging && c.opStatus !== 'SPARE') {
+          const wave = Math.sin(nowMs / 18_000) * 165 + Math.cos(nowMs / 7_000) * 45;
+          const powerW = Math.max(5800, Math.min(7100, Number((6610 + wave).toFixed(1))));
+          const voltageV = Number((221.2 + Math.sin(nowMs / 25_000) * 1.4).toFixed(1));
+          const currentA = Number((powerW / voltageV).toFixed(2));
+          const deltaKwh = (powerW / 1000) * (5 / 3600);
+          const nextKwh = (Number(c.lastTotalKwh) + deltaKwh).toFixed(3);
+          await store.updateChargerTelemetry({
+            chargerId: c.id,
+            relayState: 'CLOSED',
+            totalKwh: nextKwh,
+            powerW,
+            voltageV,
+            currentA,
+            seenAtMs: nowMs,
+          });
+        } else {
+          await store.updateChargerTelemetry({
+            chargerId: c.id,
+            relayState: 'OPEN',
+            totalKwh: c.lastTotalKwh,
+            powerW: 0,
+            voltageV: Number((220.4 + Math.sin(nowMs / 30_000) * 0.8).toFixed(1)),
+            currentA: 0,
+            seenAtMs: nowMs,
+          });
+        }
+      }
+    } catch {
+      // 忽略单次仿真心跳异常，避免影响主进程
+    }
+  };
+  if (!mqttEnabled) {
+    void runDemoTelemetryTick();
+  }
+  const demoHeartbeatTimer = !mqttEnabled ? setInterval(() => void runDemoTelemetryTick(), 5_000) : null;
 
   const guardianTimer = setInterval(() => {
     void iotBridge.runPeriodicGuardianTick();

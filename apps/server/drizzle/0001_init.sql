@@ -186,3 +186,60 @@ CREATE TABLE IF NOT EXISTS `system_audit_logs` (
   PRIMARY KEY (`id`),
   KEY `idx_action_created` (`action_type`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `admin_role_permissions` (
+  `role_code` VARCHAR(24) NOT NULL,
+  `role_name` VARCHAR(32) NOT NULL,
+  `description` VARCHAR(120) NOT NULL DEFAULT '',
+  `is_system` TINYINT(1) NOT NULL DEFAULT 1,
+  `permissions_json` JSON NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`role_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `admin_accounts` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `username` VARCHAR(32) NOT NULL,
+  `display_name` VARCHAR(32) NOT NULL,
+  `password_hash` VARCHAR(255) NOT NULL,
+  `role` VARCHAR(24) NOT NULL DEFAULT 'ADMIN',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+  `is_builtin` TINYINT(1) NOT NULL DEFAULT 0,
+  `last_login_at` DATETIME(3) NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_admin_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `visitor_policies` (
+  `id` TINYINT UNSIGNED NOT NULL,
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `require_pass_code` TINYINT(1) NOT NULL DEFAULT 0,
+  `pricing_mode` VARCHAR(16) NOT NULL DEFAULT 'SURCHARGE',
+  `surcharge_fen` INT UNSIGNED NOT NULL DEFAULT 40,
+  `flat_price_fen` INT UNSIGNED NOT NULL DEFAULT 120,
+  `prepay_amount_fen` INT UNSIGNED NOT NULL DEFAULT 5000,
+  `max_daily_hours` TINYINT UNSIGNED NOT NULL DEFAULT 6,
+  `allowed_chargers_json` JSON NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `visitor_passes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `pass_code` VARCHAR(16) NOT NULL,
+  `visitor_name` VARCHAR(32) NOT NULL,
+  `phone` VARCHAR(20) NOT NULL,
+  `company_name` VARCHAR(64) NOT NULL DEFAULT '',
+  `plate_no` VARCHAR(16) NULL,
+  `allowed_charger_code` VARCHAR(32) NULL,
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+  `expires_at` DATETIME(3) NOT NULL,
+  `issued_by` VARCHAR(32) NOT NULL,
+  `remark` VARCHAR(120) NOT NULL DEFAULT '',
+  `created_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_visitor_pass_code` (`pass_code`),
+  KEY `idx_visitor_status_exp` (`status`, `expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

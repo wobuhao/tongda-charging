@@ -1,20 +1,16 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import type { AdminPermission } from '@tdcharge/shared';
 import { canManageAdmin } from '../api/admin';
-import { loadSession } from '../api/http';
+import { hasSessionPermission, loadSession } from '../api/http';
 import AdminLayout from '../layout/AdminLayout.vue';
 import LoginView from '../views/LoginView.vue';
 
-/**
- * 路由表与登录鉴权守卫。
- * - /login 为公开路由，已登录管理员会被重定向至设备大盘
- * - 其余路由要求持有 ADMIN / FINANCE 角色的登录会话
- */
 const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'login',
     component: LoginView,
-    meta: { public: true, title: '登录' },
+    meta: { public: true, title: '系统登录' },
   },
   {
     path: '/',
@@ -25,31 +21,49 @@ const routes: RouteRecordRaw[] = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('../views/DashboardView.vue'),
-        meta: { title: '设备大盘' },
+        meta: { title: '设备动态看板', permission: 'dashboard:view' as AdminPermission },
       },
       {
         path: 'whitelist',
         name: 'whitelist',
         component: () => import('../views/WhitelistView.vue'),
-        meta: { title: '员工白名单' },
+        meta: { title: '员工白名单', permission: 'whitelist:manage' as AdminPermission },
+      },
+      {
+        path: 'visitors',
+        name: 'visitors',
+        component: () => import('../views/VisitorsView.vue'),
+        meta: { title: '外来访客充电', permission: 'visitor:manage' as AdminPermission },
       },
       {
         path: 'tariff',
         name: 'tariff',
         component: () => import('../views/TariffView.vue'),
-        meta: { title: '光伏分时电价' },
+        meta: { title: '光伏分时电价', permission: 'tariff:manage' as AdminPermission },
       },
       {
         path: 'reports',
         name: 'reports',
         component: () => import('../views/ReportsView.vue'),
-        meta: { title: '月结报表' },
+        meta: { title: '月结报表', permission: 'report:view' as AdminPermission },
       },
       {
         path: 'orders',
         name: 'orders',
         component: () => import('../views/AbnormalOrdersView.vue'),
-        meta: { title: '异常单核销' },
+        meta: { title: '异常单核销', permission: 'order:settle' as AdminPermission },
+      },
+      {
+        path: 'audit-logs',
+        name: 'audit-logs',
+        component: () => import('../views/AuditLogsView.vue'),
+        meta: { title: '操作日志', permission: 'audit:view' as AdminPermission },
+      },
+      {
+        path: 'rbac',
+        name: 'rbac',
+        component: () => import('../views/RbacView.vue'),
+        meta: { title: '角色权限配置', permission: 'rbac:manage' as AdminPermission },
       },
     ],
   },
@@ -69,11 +83,16 @@ router.beforeEach((to, _from, next) => {
   const isPublic = to.meta.public === true;
 
   if (isPublic) {
-    next(session ? '/dashboard' : undefined);
+    next(session && canManageAdmin(session.role) ? '/dashboard' : undefined);
     return;
   }
   if (!session || !canManageAdmin(session.role)) {
     next('/login');
+    return;
+  }
+  const requiredPermission = to.meta.permission as AdminPermission | undefined;
+  if (requiredPermission && !hasSessionPermission(session, requiredPermission)) {
+    next('/dashboard');
     return;
   }
   next();

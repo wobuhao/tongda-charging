@@ -57,3 +57,48 @@ export function adminAbnormalOrdersPath(): string {
 export function adminSettleOrderPath(orderNo: string): string {
   return `${API_V1_PREFIX}/admin/orders/${encodeURIComponent(orderNo)}/settle`;
 }
+
+export function adminAuditLogsPath(query?: { actionType?: string; keyword?: string; limit?: number }): string {
+  const parts: string[] = [];
+  if (query?.actionType) parts.push(`actionType=${encodeURIComponent(query.actionType)}`);
+  if (query?.keyword) parts.push(`keyword=${encodeURIComponent(query.keyword)}`);
+  if (query?.limit) parts.push(`limit=${query.limit}`);
+  const base = `${API_V1_PREFIX}/admin/audit-logs`;
+  return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
+}
+
+export function adminRolesPath(): string {
+  return `${API_V1_PREFIX}/admin/rbac/roles`;
+}
+
+export function adminRolePermissionsPath(roleCode: string): string {
+  return `${API_V1_PREFIX}/admin/rbac/roles/${encodeURIComponent(roleCode)}`;
+}
+
+export function adminAccountsPath(): string {
+  return `${API_V1_PREFIX}/admin/rbac/accounts`;
+}
+
+export function adminAccountItemPath(username: string): string {
+  return `${API_V1_PREFIX}/admin/rbac/accounts/${encodeURIComponent(username)}`;
+}
+
+export function adminVisitorPolicyPath(): string {
+  return `${API_V1_PREFIX}/admin/visitors/policy`;
+}
+
+export function adminVisitorPassesPath(query?: { status?: string; keyword?: string }): string {
+  const parts: string[] = [];
+  if (query?.status) parts.push(`status=${encodeURIComponent(query.status)}`);
+  if (query?.keyword) parts.push(`keyword=${encodeURIComponent(query.keyword)}`);
+  const base = `${API_V1_PREFIX}/admin/visitors/passes`;
+  return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
+}
+
+export function adminVisitorPassRevokePath(passCode: string): string {
+  return `${API_V1_PREFIX}/admin/visitors/passes/${encodeURIComponent(passCode)}/revoke`;
+}
+
+export function visitorAuthPath(): string {
+  return `${API_V1_PREFIX}/visitor/auth`;
+}

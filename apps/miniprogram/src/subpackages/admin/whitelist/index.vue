@@ -294,7 +294,14 @@ async function doImport(fileName: string, content: string): Promise<void> {
 }
 
 function roleText(role: EmployeeRole): string {
-  const map: Record<EmployeeRole, string> = { EMPLOYEE: '员工', ADMIN: '管理员', FINANCE: '财务' };
+  const map: Record<EmployeeRole, string> = {
+    SUPER_ADMIN: '超管',
+    ADMIN: '管理员',
+    FINANCE: '财务',
+    OPERATOR: '运维',
+    EMPLOYEE: '员工',
+    VISITOR: '访客',
+  };
   return map[role];
 }
 </script>

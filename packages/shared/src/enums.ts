@@ -17,14 +17,45 @@ export type ChargerOpStatus = (typeof CHARGER_OP_STATUSES)[number];
 export const RELAY_STATES = ['OPEN', 'CLOSED', 'UNKNOWN'] as const;
 export type RelayState = (typeof RELAY_STATES)[number];
 
-export const EMPLOYEE_ROLES = ['EMPLOYEE', 'ADMIN', 'FINANCE'] as const;
+export const EMPLOYEE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'OPERATOR', 'EMPLOYEE', 'VISITOR'] as const;
 export type EmployeeRole = (typeof EMPLOYEE_ROLES)[number];
 
 export const EMPLOYEE_STATUSES = ['ACTIVE', 'DISABLED'] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
 
 /** 可访问管理端（小程序管理员分包 / PC Web 后台）的角色 */
-export const ADMIN_CONSOLE_ROLES: readonly EmployeeRole[] = ['ADMIN', 'FINANCE'];
+export const ADMIN_CONSOLE_ROLES: readonly EmployeeRole[] = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'OPERATOR'];
+
+/** 后台细粒度权限码 */
+export const ADMIN_PERMISSIONS = [
+  'dashboard:view',
+  'charger:control',
+  'whitelist:manage',
+  'visitor:manage',
+  'tariff:manage',
+  'report:view',
+  'order:settle',
+  'audit:view',
+  'rbac:manage',
+] as const;
+export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
+
+/** 角色默认权限矩阵 */
+export const DEFAULT_ROLE_PERMISSIONS: Record<string, readonly AdminPermission[]> = {
+  SUPER_ADMIN: [...ADMIN_PERMISSIONS],
+  ADMIN: [
+    'dashboard:view',
+    'charger:control',
+    'whitelist:manage',
+    'visitor:manage',
+    'tariff:manage',
+    'report:view',
+    'order:settle',
+    'audit:view',
+  ],
+  FINANCE: ['dashboard:view', 'report:view', 'audit:view'],
+  OPERATOR: ['dashboard:view', 'charger:control', 'visitor:manage', 'order:settle'],
+};
 
 export const ORDER_STATUSES = [
   'CREATED',
@@ -80,5 +111,9 @@ export const AUDIT_ACTION_TYPES = [
   'MANUAL_REFUND',
   'EMERGENCY_SWITCH',
   'BREAKER_REPLACE',
+  'ADMIN_LOGIN',
+  'RBAC_UPDATE',
+  'VISITOR_CONFIG',
+  'VISITOR_PASS',
 ] as const;
 export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];

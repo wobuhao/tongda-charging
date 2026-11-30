@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { EMPLOYEE_STATUSES, UpsertEmployeeRequestSchema } from '@tdcharge/shared';
-import { ADMIN_ONLY, assertRole, type PrincipalResolver } from '../auth/rbac.js';
+import type { AdminRepository } from '../admin/admin-service.js';
+import { assertPermission, type PermissionChecker, type PrincipalResolver } from '../auth/rbac.js';
 import { parseWith } from '../http.js';
 import type { WhitelistService } from './whitelist-service.js';
 
@@ -18,40 +19,121 @@ const ImportRequestSchema = z.object({
 
 export interface WhitelistRouteDeps {
   resolvePrincipal: PrincipalResolver;
+  checkPermission?: PermissionChecker;
+  auditRepo?: AdminRepository;
   service: WhitelistService;
 }
 
 export function registerWhitelistRoutes(app: FastifyInstance, deps: WhitelistRouteDeps): void {
   app.get('/api/v1/admin/whitelist', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    await assertPermission(deps.resolvePrincipal(request), 'whitelist:manage', deps.checkPermission);
     const query = parseWith(ListQuerySchema, request.query);
     const items = await deps.service.list(query);
     return { items, total: items.length };
   });
 
   app.post('/api/v1/admin/whitelist', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
     const body = parseWith(UpsertEmployeeRequestSchema, request.body);
-    return deps.service.create(body);
+    const created = await deps.service.create(body);
+    await deps.auditRepo?.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'WHITELIST_CHANGE',
+      targetId: created.empNo,
+      beforeJson: null,
+      afterJson: {
+        action: 'CREATE',
+        empNo: created.empNo,
+        empName: created.empName,
+        role: created.role,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return created;
   });
 
   app.put('/api/v1/admin/whitelist/:empNo', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
     const { empNo } = request.params as { empNo: string };
     const body = parseWith(UpsertEmployeeRequestSchema, request.body);
-    return deps.service.update(empNo, body);
+    const updated = await deps.service.update(empNo, body);
+    await deps.auditRepo?.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'WHITELIST_CHANGE',
+      targetId: empNo,
+      beforeJson: null,
+      afterJson: {
+        action: 'UPDATE',
+        empNo: updated.empNo,
+        empName: updated.empName,
+        role: updated.role,
+        status: updated.status,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return updated;
   });
 
   app.delete('/api/v1/admin/whitelist/:empNo', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
     const { empNo } = request.params as { empNo: string };
     await deps.service.disable(empNo);
+    await deps.auditRepo?.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'WHITELIST_CHANGE',
+      targetId: empNo,
+      beforeJson: { status: 'ACTIVE' },
+      afterJson: {
+        action: 'DISABLE',
+        status: 'DISABLED',
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
     return { empNo, status: 'DISABLED' };
   });
 
   app.post('/api/v1/admin/whitelist/import', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:manage',
+      deps.checkPermission
+    );
     const body = parseWith(ImportRequestSchema, request.body);
-    return deps.service.importFile(body);
+    const result = await deps.service.importFile(body);
+    await deps.auditRepo?.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'WHITELIST_CHANGE',
+      targetId: `import:${body.fileName}`,
+      beforeJson: null,
+      afterJson: {
+        action: 'BATCH_IMPORT',
+        fileName: body.fileName,
+        total: result.total,
+        accepted: result.accepted,
+        rejected: result.rejected,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return result;
   });
 }

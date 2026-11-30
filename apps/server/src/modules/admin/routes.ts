@@ -1,7 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { EmergencySwitchRequestSchema } from '@tdcharge/shared';
-import { ADMIN_ONLY, assertRole, HttpError, type PrincipalResolver } from '../auth/rbac.js';
+import {
+  assertPermission,
+  HttpError,
+  type PermissionChecker,
+  type PrincipalResolver,
+} from '../auth/rbac.js';
 import { parseWith } from '../http.js';
 import type { AdminService } from './admin-service.js';
 
@@ -13,18 +18,23 @@ export type EmergencySwitchConfirm = z.infer<typeof EmergencySwitchConfirmSchema
 
 export interface AdminRouteDeps {
   resolvePrincipal: PrincipalResolver;
+  checkPermission?: PermissionChecker;
   service: AdminService;
 }
 
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminRouteDeps): void {
   app.get('/api/v1/admin/chargers', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    await assertPermission(deps.resolvePrincipal(request), 'dashboard:view', deps.checkPermission);
     const chargers = await deps.service.listChargers();
     return { items: chargers, total: chargers.length };
   });
 
   app.post('/api/v1/admin/chargers/:chargerId/emergency-switch', async (request) => {
-    const principal = assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'charger:control',
+      deps.checkPermission
+    );
     const { chargerId } = request.params as { chargerId: string };
     const parsedId = Number(chargerId);
     if (!Number.isInteger(parsedId) || parsedId <= 0) {

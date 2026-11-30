@@ -6,6 +6,7 @@ import {
   CHARGER_ONLINE_WINDOW_MS,
   CreateOrderRequestSchema,
   DEFAULT_PREPAY_AMOUNT_FEN,
+  DEFAULT_ROLE_PERMISSIONS,
   EmployeeBindRequestSchema,
   type ChargerSummaryDto,
   type OrderDetailDto,
@@ -20,15 +21,19 @@ import type { OrderLifecycleService, OrderRecord } from '../../order/order-lifec
 import type { IWechatPayProvider } from '../../wechat/pay-provider.js';
 import { decryptWechatV3Resource } from '../../wechat/apiv3-provider.js';
 import type { AdminChargerMonitorDto, AdminRepository } from '../admin/admin-service.js';
+import { verifyPassword } from '../auth/password.js';
 import {
-  ADMIN_ONLY,
+  assertPermission,
   assertRole,
   HttpError,
   type AuthenticatedPrincipal,
+  type PermissionChecker,
   type PrincipalResolver,
 } from '../auth/rbac.js';
 import { signJwt } from '../auth/jwt.js';
 import { parseWith } from '../http.js';
+import { buildVisitorTariffSlots } from '../platform/routes.js';
+import type { PlatformRepository } from '../platform/platform-repository.js';
 import type { TariffService } from '../tariff/tariff-service.js';
 import type { EmployeeRecord, WhitelistRepository } from '../whitelist/whitelist-service.js';
 
@@ -48,6 +53,8 @@ export interface CoreRoutesDeps {
   adminPassword?: string;
   wechatApiV3Key?: string;
   resolvePrincipal: PrincipalResolver;
+  checkPermission?: PermissionChecker;
+  platformRepo?: PlatformRepository;
   whitelistRepo: WhitelistRepository;
   adminRepo: AdminRepository;
   tariffService: TariffService;
@@ -57,11 +64,14 @@ export interface CoreRoutesDeps {
   now?: () => number;
 }
 
-const AdminLoginSchema = z.object({
-  empNo: z.string().trim().min(1),
-  empName: z.string().trim().min(1),
-  password: z.string().min(1),
-});
+const AdminLoginSchema = z
+  .object({
+    username: z.string().trim().min(1).optional(),
+    empNo: z.string().trim().min(1).optional(),
+    empName: z.string().trim().optional(),
+    password: z.string().min(1),
+  })
+  .refine((v) => Boolean(v.username || v.empNo), { message: '请输入登录账号或工号' });
 
 const SettleAbnormalOrderSchema = z.object({
   endKwh: z.string().regex(/^\d+(\.\d{1,3})?$/, '结束表底必须为非负数字（最多三位小数）'),
@@ -123,7 +133,7 @@ function generateOrderNo(nowMs: number): string {
 
 export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): void {
   const getNow = deps.now ?? (() => Date.now());
-  const allRoles = ['EMPLOYEE', 'ADMIN', 'FINANCE'] as const;
+  const allRoles = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'OPERATOR', 'EMPLOYEE', 'VISITOR'] as const;
 
   // 1. 员工首次微信登录 + 工号姓名白名单绑定
   app.post('/api/v1/employee/bind', async (request) => {
@@ -157,36 +167,107 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
     };
   });
 
-  // 2. 方案 B PC Web 管理员登录（仅 ADMIN / FINANCE 允许）
+  // 2. 方案 B PC Web 管理员登录（支持内置超管 admin/admin123、后台账号及白名单管理员/财务）
   app.post('/api/v1/auth/admin/login', async (request) => {
     const body = parseWith(AdminLoginSchema, request.body);
+    const loginKey = (body.username ?? body.empNo ?? '').trim();
+
+    // 优先校验 admin_accounts 表（含默认超管 admin / admin123 与超管新建账号）
+    if (deps.platformRepo) {
+      const account = await deps.platformRepo.findAdminAccountByUsername(loginKey);
+      if (account) {
+        if (account.status !== 'ACTIVE') {
+          throw new HttpError(403, '该后台账号已停用，请联系超级管理员');
+        }
+        if (!verifyPassword(body.password, account.passwordHash)) {
+          throw new HttpError(401, '账号或密码错误');
+        }
+        const nowMs = getNow();
+        await deps.platformRepo.touchAdminAccountLogin(account.username, nowMs);
+        const permissions = await deps.platformRepo.getRolePermissions(account.role);
+        const token = signJwt(
+          {
+            operatorId: account.id,
+            role: account.role,
+            empNo: account.username,
+            empName: account.displayName,
+          },
+          deps.jwtSecret
+        );
+        await deps.adminRepo.writeAuditLog({
+          operatorId: account.id,
+          actionType: 'ADMIN_LOGIN',
+          targetId: `account:${account.username}`,
+          beforeJson: null,
+          afterJson: {
+            loginMode: 'ADMIN_ACCOUNT',
+            role: account.role,
+            operatorName: account.displayName,
+            operatorAccount: account.username,
+          },
+          clientIp: request.ip,
+        });
+        return {
+          token,
+          username: account.username,
+          empNo: account.username,
+          empName: account.displayName,
+          role: account.role,
+          deptName: account.role === 'SUPER_ADMIN' ? '系统管理部' : '运营中心',
+          permissions,
+        };
+      }
+    }
+
+    // 兼容原有员工白名单中的 ADMIN / FINANCE / OPERATOR 登录
     const expectedPwd = deps.adminPassword ?? process.env.ADMIN_WEB_PASSWORD ?? 'tdcharge-admin';
     if (body.password !== expectedPwd) {
       throw new HttpError(401, '管理员密码错误');
     }
-    const emp = await deps.whitelistRepo.findByEmpNo(body.empNo);
-    if (!emp || emp.empName !== body.empName || emp.status !== 'ACTIVE') {
+    const emp = await deps.whitelistRepo.findByEmpNo(loginKey);
+    if (!emp || emp.status !== 'ACTIVE') {
       throw new HttpError(403, '账号不存在或已停用');
+    }
+    if (body.empName && body.empName.trim().length > 0 && emp.empName !== body.empName.trim()) {
+      throw new HttpError(403, '工号与姓名不匹配');
     }
     if (!ADMIN_CONSOLE_ROLES.includes(emp.role)) {
       throw new HttpError(403, '仅管理员或财务角色可登录后台');
     }
+    const permissions = deps.platformRepo
+      ? await deps.platformRepo.getRolePermissions(emp.role)
+      : [...(DEFAULT_ROLE_PERMISSIONS[emp.role] ?? [])];
     const token = signJwt(
       { operatorId: emp.id, role: emp.role, empNo: emp.empNo, empName: emp.empName },
       deps.jwtSecret
     );
+    await deps.adminRepo.writeAuditLog({
+      operatorId: emp.id,
+      actionType: 'ADMIN_LOGIN',
+      targetId: `emp:${emp.empNo}`,
+      beforeJson: null,
+      afterJson: {
+        loginMode: 'WHITELIST_EMP',
+        role: emp.role,
+        operatorName: emp.empName,
+        operatorAccount: emp.empNo,
+      },
+      clientIp: request.ip,
+    });
     return {
       token,
+      username: emp.empNo,
       empNo: emp.empNo,
       empName: emp.empName,
       role: emp.role,
       deptName: emp.deptName,
+      permissions,
     };
   });
 
-  // 3. 员工扫码查看充电桩详情与当前光伏分时电价
+  // 3. 员工/外来访客扫码查看充电桩详情与当前光伏分时电价
   app.get('/api/v1/chargers/:chargerCode', async (request) => {
-    assertRole(deps.resolvePrincipal(request), allRoles);
+    const principal = assertRole(deps.resolvePrincipal(request), allRoles);
     const { chargerCode } = request.params as { chargerCode: string };
     const charger = await deps.orderStore.findChargerByCode(chargerCode);
     if (!charger) {
@@ -196,6 +277,21 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
     if (!activeTariff) {
       throw new HttpError(500, '系统尚未配置光伏分时电价规则');
     }
+
+    let timeSlots = activeTariff.timeSlots;
+    let prepayDefaultFen = activeTariff.defaultPrepayFen || DEFAULT_PREPAY_AMOUNT_FEN;
+    if (principal.role === 'VISITOR' && deps.platformRepo) {
+      const policy = await deps.platformRepo.getVisitorPolicy();
+      if (!policy.enabled) {
+        throw new HttpError(403, '园区暂未对外来人员开放充电服务');
+      }
+      if (!policy.allowedChargerCodes.includes(charger.chargerCode)) {
+        throw new HttpError(403, `充电桩 ${charger.chargerCode} 仅限内部员工使用，请更换访客可用桩`);
+      }
+      timeSlots = buildVisitorTariffSlots(activeTariff.timeSlots, policy);
+      prepayDefaultFen = policy.prepayAmountFen || prepayDefaultFen;
+    }
+
     const nowMs = getNow();
     const lastSeenMs = charger.lastSeenAt ? new Date(charger.lastSeenAt).getTime() : 0;
     const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs <= CHARGER_ONLINE_WINDOW_MS;
@@ -214,26 +310,25 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
       lastSeenAt: charger.lastSeenAt,
       isOnline,
     };
-    const prepayDefaultFen = activeTariff.defaultPrepayFen || DEFAULT_PREPAY_AMOUNT_FEN;
     return {
       charger: summary,
       tariff: {
         versionNo: activeTariff.versionNo,
         defaultPrepayFen: prepayDefaultFen,
-        timeSlots: activeTariff.timeSlots,
+        timeSlots,
       },
       prepayDefaultFen,
       prepayOptionsFen: [2000, prepayDefaultFen, 5000].filter((v, i, arr) => arr.indexOf(v) === i),
     };
   });
 
-  // 4. 创建预付充电订单并返回微信 JSAPI 支付参数
+  // 4. 创建预付充电订单并返回微信 JSAPI 支付参数（员工 + 访客双通道）
   app.post('/api/v1/orders', async (request) => {
     const principal = assertRole(deps.resolvePrincipal(request), allRoles);
     const body = parseWith(CreateOrderRequestSchema, request.body);
     const emp = await deps.whitelistRepo.findByEmpNo(principal.empNo);
     if (!emp || emp.status !== 'ACTIVE') {
-      throw new HttpError(403, '员工白名单状态异常，无法启动充电');
+      throw new HttpError(403, '充电账户状态异常，无法启动充电');
     }
 
     const charger = await deps.orderStore.findChargerByCode(body.chargerCode);
@@ -254,7 +349,21 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
       throw new HttpError(500, '系统尚未配置光伏分时电价规则');
     }
 
-    const prepayAmountFen = body.prepayAmountFen ?? activeTariff.defaultPrepayFen ?? DEFAULT_PREPAY_AMOUNT_FEN;
+    let orderSlots = activeTariff.timeSlots;
+    let defaultPrepay = activeTariff.defaultPrepayFen ?? DEFAULT_PREPAY_AMOUNT_FEN;
+    if (principal.role === 'VISITOR' && deps.platformRepo) {
+      const policy = await deps.platformRepo.getVisitorPolicy();
+      if (!policy.enabled) {
+        throw new HttpError(403, '园区当前暂未对外来人员开放充电服务');
+      }
+      if (!policy.allowedChargerCodes.includes(charger.chargerCode)) {
+        throw new HttpError(403, `充电桩 ${charger.chargerCode} 未向外来人员开放`);
+      }
+      orderSlots = buildVisitorTariffSlots(activeTariff.timeSlots, policy);
+      defaultPrepay = policy.prepayAmountFen || defaultPrepay;
+    }
+
+    const prepayAmountFen = body.prepayAmountFen ?? defaultPrepay;
     const orderNo = generateOrderNo(nowMs);
     const order: OrderRecord = {
       orderNo,
@@ -268,7 +377,7 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
       wxTransactionId: null,
       wxOutRefundNo: null,
       wxRefundId: null,
-      tariffSlots: activeTariff.timeSlots,
+      tariffSlots: orderSlots,
       startKwh: null,
       endKwh: null,
       bill: null,
@@ -285,7 +394,10 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
       orderNo,
       openid: emp.wxOpenid ?? `wx_${emp.empNo}`,
       amountFen: prepayAmountFen,
-      description: `通达集团员工充电预付(${charger.chargerCode})`,
+      description:
+        principal.role === 'VISITOR'
+          ? `通达集团访客充电预付(${charger.chargerCode})`
+          : `通达集团员工充电预付(${charger.chargerCode})`,
     });
 
     return {
@@ -443,7 +555,7 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
 
   // 10. 管理员异常挂起单列表（SETTLE_PENDING_SYNC / STOPPING）
   app.get('/api/v1/admin/orders/abnormal', async (request) => {
-    assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    await assertPermission(deps.resolvePrincipal(request), 'order:settle', deps.checkPermission);
     const list = await deps.orderStore.listAbnormalOrders();
     const items = await Promise.all(
       list.map(async (o) => {
@@ -469,7 +581,11 @@ export function registerCoreRoutes(app: FastifyInstance, deps: CoreRoutesDeps): 
 
   // 11. 管理员手工补录表底核销异常单并触发原路退差
   app.post('/api/v1/admin/orders/:orderNo/settle', async (request) => {
-    const principal = assertRole(deps.resolvePrincipal(request), ADMIN_ONLY);
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'order:settle',
+      deps.checkPermission
+    );
     const { orderNo } = request.params as { orderNo: string };
     const body = parseWith(SettleAbnormalOrderSchema, request.body);
     const before = await deps.orderStore.getOrder(orderNo);

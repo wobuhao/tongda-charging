@@ -1,11 +1,22 @@
 import type { FastifyRequest } from 'fastify';
-import type { EmployeeRole } from '@tdcharge/shared';
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  EMPLOYEE_ROLES,
+  type AdminPermission,
+  type EmployeeRole,
+} from '@tdcharge/shared';
 
-/** 管理端仅 ADMIN 可操作（设备应急拉合闸、白名单维护、电价配置） */
-export const ADMIN_ONLY: readonly EmployeeRole[] = ['ADMIN'];
+/** 管理端仅 SUPER_ADMIN / ADMIN 可操作（默认回退列表） */
+export const ADMIN_ONLY: readonly EmployeeRole[] = ['SUPER_ADMIN', 'ADMIN'];
 
-/** 财务报表含资金敏感信息，ADMIN 与 FINANCE 均可查看/导出 */
-export const FINANCE_VIEWPORTS: readonly EmployeeRole[] = ['ADMIN', 'FINANCE'];
+/** 财务报表含资金敏感信息，SUPER_ADMIN / ADMIN / FINANCE 均可查看/导出 */
+export const FINANCE_VIEWPORTS: readonly EmployeeRole[] = ['SUPER_ADMIN', 'ADMIN', 'FINANCE'];
+
+/** 仅超级管理员可访问的角色权限与账号管理 */
+export const SUPER_ADMIN_ONLY: readonly EmployeeRole[] = ['SUPER_ADMIN'];
+
+/** 动态权限校验器（优先读取数据库持久化的角色权限配置） */
+export type PermissionChecker = (role: EmployeeRole, permission: AdminPermission) => Promise<boolean>;
 
 /** 已鉴权主体（由 JWT 校验或本地调试解析器注入） */
 export interface AuthenticatedPrincipal {
@@ -44,6 +55,23 @@ export function assertRole(
   return principal;
 }
 
+/** 断言访问主体拥有指定细粒度权限（支持数据库实时权限矩阵，无注入时回退默认矩阵） */
+export async function assertPermission(
+  principal: AuthenticatedPrincipal | null | undefined,
+  permission: AdminPermission,
+  checker?: PermissionChecker
+): Promise<AuthenticatedPrincipal> {
+  if (!principal) throw new HttpError(401, '未登录或登录状态已失效');
+  if (principal.role === 'SUPER_ADMIN') return principal;
+  const allowed = checker
+    ? await checker(principal.role, permission)
+    : (DEFAULT_ROLE_PERMISSIONS[principal.role] ?? []).includes(permission);
+  if (!allowed) {
+    throw new HttpError(403, `当前角色 ${principal.role} 缺少权限 ${permission}`);
+  }
+  return principal;
+}
+
 /** 从请求上下文解析已鉴权主体（生产环境对接 JWT；此处保持可替换的端口） */
 export type PrincipalResolver = (request: FastifyRequest) => AuthenticatedPrincipal | null;
 
@@ -59,10 +87,10 @@ export function createHeaderPrincipalResolver(): PrincipalResolver {
     if (typeof rawId !== 'string' || typeof rawRole !== 'string') return null;
     const operatorId = Number(rawId);
     if (!Number.isInteger(operatorId) || operatorId <= 0) return null;
-    if (rawRole !== 'EMPLOYEE' && rawRole !== 'ADMIN' && rawRole !== 'FINANCE') return null;
+    if (!(EMPLOYEE_ROLES as readonly string[]).includes(rawRole)) return null;
     return {
       operatorId,
-      role: rawRole,
+      role: rawRole as EmployeeRole,
       empNo: typeof headers['x-emp-no'] === 'string' ? headers['x-emp-no'] : '',
       empName: typeof headers['x-emp-name'] === 'string' ? headers['x-emp-name'] : '',
     };

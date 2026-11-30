@@ -14,7 +14,7 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/mysql-core';
-import type { BillingSliceItem, TariffSlot } from '@tdcharge/shared';
+import type { AdminPermission, BillingSliceItem, TariffSlot } from '@tdcharge/shared';
 
 export const chargers = mysqlTable(
   'chargers',
@@ -232,4 +232,65 @@ export const systemAuditLogs = mysqlTable(
     createdAt: datetime('created_at', { fsp: 3 }).notNull(),
   },
   (t) => [index('idx_action_created').on(t.actionType, t.createdAt)]
+);
+
+export const adminRolePermissions = mysqlTable('admin_role_permissions', {
+  roleCode: varchar('role_code', { length: 24 }).primaryKey(),
+  roleName: varchar('role_name', { length: 32 }).notNull(),
+  description: varchar('description', { length: 120 }).notNull().default(''),
+  isSystem: boolean('is_system').notNull().default(true),
+  permissionsJson: json('permissions_json').$type<AdminPermission[]>().notNull(),
+  updatedAt: datetime('updated_at', { fsp: 3 }).notNull(),
+});
+
+export const adminAccounts = mysqlTable(
+  'admin_accounts',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    username: varchar('username', { length: 32 }).notNull(),
+    displayName: varchar('display_name', { length: 32 }).notNull(),
+    passwordHash: varchar('password_hash', { length: 255 }).notNull(),
+    role: varchar('role', { length: 24 }).notNull().default('ADMIN'),
+    status: varchar('status', { length: 16 }).notNull().default('ACTIVE'),
+    isBuiltin: boolean('is_builtin').notNull().default(false),
+    lastLoginAt: datetime('last_login_at', { fsp: 3 }),
+    createdAt: datetime('created_at', { fsp: 3 }).notNull(),
+    updatedAt: datetime('updated_at', { fsp: 3 }).notNull(),
+  },
+  (t) => [uniqueIndex('uk_admin_username').on(t.username)]
+);
+
+export const visitorPolicies = mysqlTable('visitor_policies', {
+  id: tinyint('id', { unsigned: true }).primaryKey(),
+  enabled: boolean('enabled').notNull().default(true),
+  requirePassCode: boolean('require_pass_code').notNull().default(false),
+  pricingMode: varchar('pricing_mode', { length: 16 }).notNull().default('SURCHARGE'),
+  surchargeFen: int('surcharge_fen', { unsigned: true }).notNull().default(40),
+  flatPriceFen: int('flat_price_fen', { unsigned: true }).notNull().default(120),
+  prepayAmountFen: int('prepay_amount_fen', { unsigned: true }).notNull().default(5000),
+  maxDailyHours: tinyint('max_daily_hours', { unsigned: true }).notNull().default(6),
+  allowedChargersJson: json('allowed_chargers_json').$type<string[]>().notNull(),
+  updatedAt: datetime('updated_at', { fsp: 3 }).notNull(),
+});
+
+export const visitorPasses = mysqlTable(
+  'visitor_passes',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    passCode: varchar('pass_code', { length: 16 }).notNull(),
+    visitorName: varchar('visitor_name', { length: 32 }).notNull(),
+    phone: varchar('phone', { length: 20 }).notNull(),
+    companyName: varchar('company_name', { length: 64 }).notNull().default(''),
+    plateNo: varchar('plate_no', { length: 16 }),
+    allowedChargerCode: varchar('allowed_charger_code', { length: 32 }),
+    status: varchar('status', { length: 16 }).notNull().default('ACTIVE'),
+    expiresAt: datetime('expires_at', { fsp: 3 }).notNull(),
+    issuedBy: varchar('issued_by', { length: 32 }).notNull(),
+    remark: varchar('remark', { length: 120 }).notNull().default(''),
+    createdAt: datetime('created_at', { fsp: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uk_visitor_pass_code').on(t.passCode),
+    index('idx_visitor_status_exp').on(t.status, t.expiresAt),
+  ]
 );

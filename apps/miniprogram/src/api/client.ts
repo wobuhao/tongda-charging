@@ -202,7 +202,7 @@ export interface EmployeeProfile {
   deptName: string;
   phone: string | null;
   plateNo: string | null;
-  role: 'EMPLOYEE' | 'ADMIN' | 'FINANCE';
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'FINANCE' | 'OPERATOR' | 'EMPLOYEE' | 'VISITOR';
 }
 
 export interface BindResult {

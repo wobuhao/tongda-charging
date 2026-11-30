@@ -2,8 +2,19 @@ import { Decimal } from 'decimal.js';
 import {
   CHARGER_ONLINE_WINDOW_MS,
   DEFAULT_PREPAY_AMOUNT_FEN,
+  DEFAULT_ROLE_PERMISSIONS,
+  type AdminAccountDto,
+  type AdminPermission,
+  type AuditLogDto,
+  type CreateVisitorPassRequest,
+  type EmployeeRole,
+  type RolePermissionDto,
   type TariffSlot,
+  type UpdateRolePermissionsRequest,
+  type UpsertAdminAccountRequest,
   type UpsertEmployeeRequest,
+  type VisitorPassDto,
+  type VisitorPolicyDto,
 } from '@tdcharge/shared';
 import type { RawMeterSnapshot } from '../billing/time-slice-calculator.js';
 import type {
@@ -11,7 +22,16 @@ import type {
   AdminChargerMonitorDto,
   AdminRepository,
 } from '../modules/admin/admin-service.js';
+import { hashPassword } from '../modules/auth/password.js';
+import { HttpError } from '../modules/auth/rbac.js';
 import type { EmployeeOrderStore } from '../modules/employee/routes.js';
+import {
+  DEFAULT_ROLE_META,
+  DEFAULT_VISITOR_POLICY,
+  type AdminAccountWithHash,
+  type AuditLogFilter,
+  type VisitorPassFilter,
+} from '../modules/platform/platform-repository.js';
 import type {
   MonthlyReportRow,
   ReportQueryWindow,
@@ -56,10 +76,45 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
   readonly orderGuardianMeta = new Map<string, OrderGuardianMeta>();
   readonly snapshots = new Map<string, RawMeterSnapshot[]>();
   readonly auditLogs: AdminAuditEntry[] = [];
+  private readonly auditLogRecords: AuditLogDto[] = [];
+  private readonly rolePermissions = new Map<string, RolePermissionDto>();
+  private readonly adminAccounts = new Map<string, AdminAccountWithHash>();
+  private visitorPolicy: VisitorPolicyDto = { ...DEFAULT_VISITOR_POLICY, allowedChargerCodes: [...DEFAULT_VISITOR_POLICY.allowedChargerCodes] };
+  private readonly visitorPasses = new Map<string, VisitorPassDto>();
 
   private nextEmployeeId = 1;
+  private nextAuditId = 1;
+  private nextAdminAccountId = 1;
+  private nextVisitorPassId = 1;
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  constructor(private readonly now: () => number = () => Date.now()) {
+    this.initPlatformDefaults();
+  }
+
+  private initPlatformDefaults(): void {
+    const nowIso = new Date(this.now()).toISOString();
+    for (const meta of DEFAULT_ROLE_META) {
+      this.rolePermissions.set(meta.roleCode, {
+        roleCode: meta.roleCode,
+        roleName: meta.roleName,
+        description: meta.description,
+        isSystem: true,
+        permissions: [...(DEFAULT_ROLE_PERMISSIONS[meta.roleCode] ?? [])],
+        updatedAt: nowIso,
+      });
+    }
+    this.adminAccounts.set('admin', {
+      id: this.nextAdminAccountId++,
+      username: 'admin',
+      displayName: '系统超级管理员',
+      passwordHash: hashPassword('admin123'),
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+      isBuiltin: true,
+      lastLoginAt: null,
+      createdAt: nowIso,
+    });
+  }
 
   /** 预置通达集团 3 台装机 + 1 台冷备件、默认光伏分时电价与管理员/测试员工 */
   seedTongdaDefaults(nowMs: number = this.now()): this {
@@ -303,6 +358,40 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
       settledAtMs: null,
     });
 
+    // 预置 1 条外来访客临时通行码与演示操作日志
+    if (this.visitorPasses.size === 0) {
+      await this.createVisitorPass(
+        {
+          visitorName: '王经理',
+          phone: '13900008866',
+          companyName: '川渝光伏维保合作单位',
+          plateNo: '川AD99201',
+          allowedChargerCode: 'TD-AC03',
+          validHours: 72,
+          remark: '现场设备巡检临时充电授权',
+        },
+        'admin'
+      );
+    }
+    if (this.auditLogRecords.length === 0) {
+      await this.writeAuditLog({
+        operatorId: 1,
+        actionType: 'TARIFF_UPDATE',
+        targetId: 'tariff_v1',
+        beforeJson: null,
+        afterJson: { versionNo: 1, pvPriceFen: 50, gridPriceFen: 90 },
+        clientIp: '127.0.0.1',
+      });
+      await this.writeAuditLog({
+        operatorId: 1,
+        actionType: 'VISITOR_CONFIG',
+        targetId: 'visitor_policy',
+        beforeJson: null,
+        afterJson: { enabled: true, pricingMode: 'SURCHARGE', surchargeFen: 40 },
+        clientIp: '127.0.0.1',
+      });
+    }
+
     return this;
   }
 
@@ -405,6 +494,20 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
 
   async writeAuditLog(entry: AdminAuditEntry): Promise<void> {
     this.auditLogs.push(entry);
+    const adminAcc = [...this.adminAccounts.values()].find((a) => a.id === entry.operatorId);
+    const emp = [...this.employees.values()].find((e) => e.id === entry.operatorId);
+    this.auditLogRecords.unshift({
+      id: this.nextAuditId++,
+      operatorId: entry.operatorId,
+      operatorName: emp?.empName ?? adminAcc?.displayName ?? `操作员#${entry.operatorId}`,
+      operatorAccount: emp?.empNo ?? adminAcc?.username ?? String(entry.operatorId),
+      actionType: entry.actionType,
+      targetId: entry.targetId,
+      beforeJson: entry.beforeJson,
+      afterJson: entry.afterJson,
+      clientIp: entry.clientIp,
+      createdAt: new Date(this.now()).toISOString(),
+    });
   }
 
   // --- WhitelistRepository ---
@@ -601,5 +704,202 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
       meterCheckedOrders: a.meterCheckedOrders,
       meterAbnormalOrders: a.meterAbnormalOrders,
     }));
+  }
+
+  // --- PlatformRepository (RBAC / Admin Accounts / Audit Logs / Visitors) ---
+  async listRoles(): Promise<RolePermissionDto[]> {
+    return [...this.rolePermissions.values()].map((r) => ({ ...r, permissions: [...r.permissions] }));
+  }
+
+  async getRolePermissions(roleCode: EmployeeRole): Promise<AdminPermission[]> {
+    const found = this.rolePermissions.get(roleCode);
+    if (found) return [...found.permissions];
+    return [...(DEFAULT_ROLE_PERMISSIONS[roleCode] ?? [])];
+  }
+
+  async updateRolePermissions(
+    roleCode: string,
+    input: UpdateRolePermissionsRequest
+  ): Promise<RolePermissionDto> {
+    const existing = this.rolePermissions.get(roleCode);
+    if (!existing) throw new HttpError(404, `未找到角色: ${roleCode}`);
+    const perms = new Set<AdminPermission>(input.permissions);
+    if (roleCode === 'SUPER_ADMIN') {
+      perms.add('rbac:manage');
+      perms.add('dashboard:view');
+    }
+    const updated: RolePermissionDto = {
+      ...existing,
+      roleName: input.roleName ?? existing.roleName,
+      description: input.description ?? existing.description,
+      permissions: [...perms],
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+    this.rolePermissions.set(roleCode, updated);
+    return { ...updated, permissions: [...updated.permissions] };
+  }
+
+  async listAdminAccounts(): Promise<AdminAccountDto[]> {
+    return [...this.adminAccounts.values()].map(({ passwordHash: _h, ...dto }) => ({ ...dto }));
+  }
+
+  async findAdminAccountByUsername(username: string): Promise<AdminAccountWithHash | null> {
+    const found = this.adminAccounts.get(username);
+    return found ? { ...found } : null;
+  }
+
+  async upsertAdminAccount(
+    input: UpsertAdminAccountRequest,
+    passwordHash?: string
+  ): Promise<AdminAccountDto> {
+    const existing = this.adminAccounts.get(input.username);
+    const nowIso = new Date(this.now()).toISOString();
+    if (existing) {
+      if (existing.isBuiltin && input.status === 'DISABLED') {
+        throw new HttpError(400, '内置超级管理员账号不可停用');
+      }
+      if (existing.isBuiltin && input.role !== 'SUPER_ADMIN') {
+        throw new HttpError(400, '内置超级管理员角色不可降级');
+      }
+      const next: AdminAccountWithHash = {
+        ...existing,
+        displayName: input.displayName,
+        role: input.role,
+        status: input.status,
+        passwordHash: passwordHash ?? existing.passwordHash,
+      };
+      this.adminAccounts.set(input.username, next);
+      const { passwordHash: _h, ...dto } = next;
+      return dto;
+    }
+    if (!passwordHash) {
+      throw new HttpError(400, '新建后台账号必须设置初始密码');
+    }
+    const created: AdminAccountWithHash = {
+      id: this.nextAdminAccountId++,
+      username: input.username,
+      displayName: input.displayName,
+      passwordHash,
+      role: input.role,
+      status: input.status,
+      isBuiltin: false,
+      lastLoginAt: null,
+      createdAt: nowIso,
+    };
+    this.adminAccounts.set(input.username, created);
+    const { passwordHash: _h, ...dto } = created;
+    return dto;
+  }
+
+  async touchAdminAccountLogin(username: string, nowMs: number): Promise<void> {
+    const existing = this.adminAccounts.get(username);
+    if (existing) {
+      existing.lastLoginAt = new Date(nowMs).toISOString();
+    }
+  }
+
+  async listAuditLogs(filter: AuditLogFilter = {}): Promise<AuditLogDto[]> {
+    const kw = filter.keyword?.trim().toLowerCase();
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
+    return this.auditLogRecords
+      .filter((log) => {
+        if (filter.actionType && log.actionType !== filter.actionType) return false;
+        if (kw) {
+          return (
+            log.operatorName.toLowerCase().includes(kw) ||
+            log.operatorAccount.toLowerCase().includes(kw) ||
+            log.targetId.toLowerCase().includes(kw) ||
+            JSON.stringify(log.afterJson ?? '').toLowerCase().includes(kw)
+          );
+        }
+        return true;
+      })
+      .slice(0, limit);
+  }
+
+  async getVisitorPolicy(): Promise<VisitorPolicyDto> {
+    return {
+      ...this.visitorPolicy,
+      allowedChargerCodes: [...this.visitorPolicy.allowedChargerCodes],
+    };
+  }
+
+  async updateVisitorPolicy(policy: VisitorPolicyDto): Promise<VisitorPolicyDto> {
+    this.visitorPolicy = {
+      ...policy,
+      allowedChargerCodes: [...policy.allowedChargerCodes],
+    };
+    return this.getVisitorPolicy();
+  }
+
+  async listVisitorPasses(filter: VisitorPassFilter = {}): Promise<VisitorPassDto[]> {
+    const nowMs = this.now();
+    const kw = filter.keyword?.trim().toLowerCase();
+    return [...this.visitorPasses.values()]
+      .map((p) => {
+        const computedStatus =
+          p.status === 'ACTIVE' && new Date(p.expiresAt).getTime() < nowMs ? 'EXPIRED' : p.status;
+        return { ...p, status: computedStatus };
+      })
+      .filter((p) => {
+        if (filter.status && p.status !== filter.status) return false;
+        if (kw) {
+          return (
+            p.passCode.toLowerCase().includes(kw) ||
+            p.visitorName.toLowerCase().includes(kw) ||
+            p.phone.includes(kw) ||
+            p.companyName.toLowerCase().includes(kw) ||
+            (p.plateNo ?? '').toLowerCase().includes(kw)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => b.id - a.id);
+  }
+
+  async findVisitorPassByCode(passCode: string): Promise<VisitorPassDto | null> {
+    const found = this.visitorPasses.get(passCode.trim().toUpperCase());
+    if (!found) return null;
+    const nowMs = this.now();
+    const status = found.status === 'ACTIVE' && new Date(found.expiresAt).getTime() < nowMs ? 'EXPIRED' : found.status;
+    return { ...found, status };
+  }
+
+  async createVisitorPass(input: CreateVisitorPassRequest, issuedBy: string): Promise<VisitorPassDto> {
+    const nowMs = this.now();
+    let code = '';
+    for (let i = 0; i < 8; i++) {
+      const rand = Math.floor(1000 + Math.random() * 9000);
+      const candidate = `TDV${rand}`;
+      if (!this.visitorPasses.has(candidate)) {
+        code = candidate;
+        break;
+      }
+    }
+    if (!code) code = `TDV${String(nowMs).slice(-5)}`;
+    const pass: VisitorPassDto = {
+      id: this.nextVisitorPassId++,
+      passCode: code,
+      visitorName: input.visitorName,
+      phone: input.phone,
+      companyName: input.companyName ?? '',
+      plateNo: input.plateNo ?? null,
+      allowedChargerCode: input.allowedChargerCode || null,
+      status: 'ACTIVE',
+      expiresAt: new Date(nowMs + (input.validHours ?? 24) * 3600_000).toISOString(),
+      issuedBy,
+      remark: input.remark ?? '',
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    this.visitorPasses.set(code, pass);
+    return { ...pass };
+  }
+
+  async revokeVisitorPass(passCode: string): Promise<VisitorPassDto> {
+    const key = passCode.trim().toUpperCase();
+    const found = this.visitorPasses.get(key);
+    if (!found) throw new HttpError(404, `未找到访客通行码: ${passCode}`);
+    found.status = 'REVOKED';
+    return { ...found };
   }
 }
