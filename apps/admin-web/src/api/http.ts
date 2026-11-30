@@ -97,7 +97,8 @@ export async function httpRequest<T>(path: string, options: HttpRequestOptions =
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
 
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const headers: Record<string, string> = {};
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
   const token = getToken();
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
 

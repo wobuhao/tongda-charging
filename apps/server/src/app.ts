@@ -3,6 +3,7 @@ import { registerErrorHandler } from './modules/http.js';
 import { createJwtPrincipalResolver } from './modules/auth/jwt.js';
 import {
   createHeaderPrincipalResolver,
+  HttpError,
   type PermissionChecker,
   type PrincipalResolver,
 } from './modules/auth/rbac.js';
@@ -42,6 +43,21 @@ export interface BuildServerOptions {
 export function buildServer(options: BuildServerOptions = {}) {
   const app = Fastify({ logger: options.logger ?? true });
   registerErrorHandler(app);
+
+  // 允许携带 Content-Type: application/json 的空请求体（如 DELETE / 无参 POST），避免 Fastify 报 FST_ERR_CTP_EMPTY_JSON_BODY
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const raw = typeof body === 'string' ? body.trim() : '';
+    if (!raw) {
+      done(null, undefined);
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      done(new HttpError(400, '请求体 JSON 格式不合法'));
+    }
+  });
 
   const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET ?? 'dev-only-jwt-secret-change-me';
   const defaultResolver =
