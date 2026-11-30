@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "deviceModel": "TD-2P63A-RS485",
+  "description": "36mm 导轨式 2P 63A RS485 智能计量断路器外置寄存器点表（方案 A：有人 USR-DR512 网关 Modbus-RTU over MQTT）。Day 4 样机实测后仅需核对本文件即可完成软硬合流，无需改动驱动代码。",
+  "slaveIdRange": {
+    "min": 1,
+    "max": 4
+  },
+  "protocol": {
+    "functionCodes": {
+      "readHolding": 3,
+      "writeSingleCoil": 5,
+      "writeSingleRegister": 6
+    },
+    "byteOrder": "BIG_ENDIAN",
+    "wordOrder": "HIGH_WORD_FIRST",
+    "crc16": {
+      "algorithm": "MODBUS",
+      "polynomial": 40961,
+      "initValue": 65535,
+      "byteOrder": "LITTLE_ENDIAN"
+    }
+  },
+  "telemetry": {
+    "totalKwh": {
+      "functionCode": 3,
+      "startAddress": 0,
+      "registerCount": 2,
+      "dataType": "uint32",
+      "scale": 0.001,
+      "unit": "kWh",
+      "decimals": 3,
+      "nonVolatile": true,
+      "description": "总有功电能（高低字 uint32），掉电非易失、不清零"
+    },
+    "voltageV": {
+      "functionCode": 3,
+      "startAddress": 2,
+      "registerCount": 1,
+      "dataType": "uint16",
+      "scale": 0.1,
+      "unit": "V",
+      "decimals": 1
+    },
+    "currentA": {
+      "functionCode": 3,
+      "startAddress": 3,
+      "registerCount": 1,
+      "dataType": "uint16",
+      "scale": 0.01,
+      "unit": "A",
+      "decimals": 2
+    },
+    "powerW": {
+      "functionCode": 3,
+      "startAddress": 4,
+      "registerCount": 2,
+      "dataType": "int32",
+      "scale": 0.1,
+      "unit": "W",
+      "decimals": 1
+    },
+    "signalRsrpDbm": {
+      "functionCode": 3,
+      "startAddress": 6,
+      "registerCount": 1,
+      "dataType": "int16",
+      "scale": 1,
+      "unit": "dBm",
+      "decimals": 0
+    }
+  },
+  "control": {
+    "relayState": {
+      "functionCode": 3,
+      "startAddress": 7,
+      "registerCount": 1,
+      "dataType": "uint16",
+      "closedValue": 1,
+      "openValue": 0,
+      "description": "磁保持继电器实际分合闸反馈：1=CLOSED、0=OPEN"
+    },
+    "relayCoil": {
+      "functionCode": 5,
+      "address": 0,
+      "closedValue": 65280,
+      "openValue": 0,
+      "description": "FC05 写单线圈：0xFF00=合闸、0x0000=分闸"
+    }
+  }
+}

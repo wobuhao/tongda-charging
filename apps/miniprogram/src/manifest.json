@@ -1,0 +1,22 @@
+{
+  "name": "通达光伏充电",
+  "appid": "",
+  "description": "通达集团光伏充电桩智能改造 · 员工充电端",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "vueVersion": "3",
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "minified": true,
+      "postcss": true
+    },
+    "usingComponents": true,
+    "optimization": {
+      "subPackages": true
+    }
+  }
+}

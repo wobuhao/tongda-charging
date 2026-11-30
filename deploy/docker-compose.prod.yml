@@ -1,0 +1,89 @@
+services:
+  nginx:
+    image: nginx:1.26-alpine
+    container_name: tdcharge-nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    depends_on:
+      - server
+
+  server:
+    image: node:22-alpine
+    container_name: tdcharge-server
+    restart: always
+    working_dir: /app
+    command: ["node", "--max-old-space-size=192", "apps/server/dist/index.js"]
+    env_file:
+      - ../.env
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      emqx:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    container_name: tdcharge-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: tdcharge
+      MYSQL_USER: tdcharge
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - ./mysql/my-2c2g.cnf:/etc/mysql/conf.d/my-2c2g.cnf:ro
+      - tdcharge_mysql_prod:/var/lib/mysql
+    mem_limit: 450m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  emqx:
+    image: emqx/emqx:5.8
+    container_name: tdcharge-emqx
+    restart: always
+    ports:
+      - "1883:1883"
+      - "8883:8883"
+    environment:
+      EMQX_ALLOW_ANONYMOUS: "false"
+    volumes:
+      - ./emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  tdcharge_mysql_prod:

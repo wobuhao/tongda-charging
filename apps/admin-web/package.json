@@ -1,0 +1,24 @@
+{
+  "name": "@tdcharge/admin-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "通达光伏充电桩 · 方案 B PC Web 管理后台骨架（Vue 3 + Vite + TypeScript + Element Plus）",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tdcharge/shared": "*",
+    "element-plus": "^2.8.8",
+    "pinia": "^2.2.6",
+    "vue": "^3.4.38",
+    "vue-router": "^4.4.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.1.4",
+    "vite": "5.2.8"
+  }
+}

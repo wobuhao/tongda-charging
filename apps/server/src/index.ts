@@ -1,0 +1,100 @@
+import { readFileSync } from 'node:fs';
+import mqtt from 'mqtt';
+import { GUARDIAN_TICK_INTERVAL_MS, MqttTopics } from '@tdcharge/shared';
+import { buildServer } from './app.js';
+import { DriverRegistry } from './iot/index.js';
+import { AdminService } from './modules/admin/admin-service.js';
+import { createJwtPrincipalResolver } from './modules/auth/jwt.js';
+import { MonthlyReportExportService } from './modules/report/export-service.js';
+import { TariffService } from './modules/tariff/tariff-service.js';
+import { WhitelistService } from './modules/whitelist/whitelist-service.js';
+import { OrderLifecycleService } from './order/order-lifecycle.js';
+import { InMemoryTongdaStore } from './runtime/in-memory-store.js';
+import { IotRuntimeBridge } from './runtime/iot-bridge.js';
+import { WechatPayV3Provider } from './wechat/apiv3-provider.js';
+import { WechatPayMockProvider, type IWechatPayProvider } from './wechat/pay-provider.js';
+
+function createPayProviderFromEnv(): IWechatPayProvider {
+  if (process.env.WECHAT_PAY_MODE === 'apiv3') {
+    const keyPath = process.env.WECHAT_PRIVATE_KEY_PATH ?? './certs/apiclient_key.pem';
+    return new WechatPayV3Provider({
+      appId: process.env.WECHAT_APP_ID ?? '',
+      mchId: process.env.WECHAT_MCH_ID ?? '',
+      mchSerialNo: process.env.WECHAT_MCH_SERIAL_NO ?? '',
+      apiV3Key: process.env.WECHAT_APIV3_KEY ?? '',
+      privateKeyPem: readFileSync(keyPath, 'utf8'),
+      notifyUrl: process.env.WECHAT_NOTIFY_URL ?? '',
+      refundNotifyUrl: process.env.WECHAT_REFUND_NOTIFY_URL ?? '',
+    });
+  }
+  return new WechatPayMockProvider();
+}
+
+async function main() {
+  const port = Number(process.env.PORT ?? 3000);
+  const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-jwt-secret-change-me';
+  const brokerUrl = process.env.MQTT_BROKER_URL ?? 'mqtt://127.0.0.1:1883';
+
+  const store = new InMemoryTongdaStore().seedTongdaDefaults();
+  const drivers = DriverRegistry.withDefaults();
+  const payProvider = createPayProviderFromEnv();
+
+  const mqttClient = mqtt.connect(brokerUrl, {
+    username: process.env.MQTT_USERNAME || undefined,
+    password: process.env.MQTT_PASSWORD || undefined,
+    reconnectPeriod: 3000,
+  });
+
+  const iotBridge = new IotRuntimeBridge(store, drivers, {
+    publish(topic, payload, qos) {
+      mqttClient.publish(topic, Buffer.isBuffer(payload) ? payload : Buffer.from(payload), { qos });
+    },
+  });
+
+  const orderLifecycle = new OrderLifecycleService(store, payProvider, iotBridge);
+  iotBridge.attachOrderLifecycle(orderLifecycle);
+
+  mqttClient.on('connect', () => {
+    mqttClient.subscribe(MqttTopics.allUpstreamWildcard, { qos: 1 });
+  });
+  mqttClient.on('message', (topic, message) => {
+    void iotBridge.handleUpstreamMessage(topic, message);
+  });
+
+  const resolvePrincipal = createJwtPrincipalResolver(jwtSecret);
+  const adminService = new AdminService(store, iotBridge);
+  const whitelistService = new WhitelistService(store);
+  const tariffService = new TariffService(store);
+  const reportService = new MonthlyReportExportService(store);
+
+  const app = buildServer({
+    jwtSecret,
+    adminApi: { resolvePrincipal, adminService, whitelistService, tariffService, reportService },
+    coreApi: {
+      resolvePrincipal,
+      whitelistRepo: store,
+      adminRepo: store,
+      tariffService,
+      orderStore: store,
+      orderLifecycle,
+      payProvider,
+    },
+  });
+
+  const guardianTimer = setInterval(() => {
+    void iotBridge.runPeriodicGuardianTick();
+  }, GUARDIAN_TICK_INTERVAL_MS);
+
+  const shutdown = async () => {
+    clearInterval(guardianTimer);
+    mqttClient.end(true);
+    await app.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+
+  await app.listen({ port, host: '0.0.0.0' });
+}
+
+void main();

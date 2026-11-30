@@ -1,0 +1,220 @@
+<template>
+  <div class="td-page">
+    <h2 class="td-page__title">员工白名单</h2>
+    <p class="td-page__desc">维护可扫码充电的员工白名单；支持按工号 / 姓名 / 部门检索与 CSV / XLSX 批量导入。</p>
+
+    <div class="td-panel">
+      <div class="td-toolbar">
+        <el-input v-model="query.keyword" placeholder="工号 / 姓名 / 部门" clearable style="width: 240px" @keyup.enter="load" />
+        <el-select v-model="query.status" placeholder="状态" clearable style="width: 140px" @change="load">
+          <el-option label="全部" value="" />
+          <el-option label="已启用" value="ACTIVE" />
+          <el-option label="已停用" value="DISABLED" />
+        </el-select>
+        <el-button type="primary" @click="load">查询</el-button>
+        <el-button @click="openEditor(null)">新增员工</el-button>
+        <el-upload :show-file-list="false" :auto-upload="false" accept=".csv,.xlsx" :on-change="onFileChange">
+          <el-button>批量导入</el-button>
+        </el-upload>
+      </div>
+
+      <el-table :data="items" v-loading="loading" stripe>
+        <el-table-column prop="empNo" label="工号" width="120" />
+        <el-table-column prop="empName" label="姓名" width="120" />
+        <el-table-column prop="deptName" label="部门" min-width="140" />
+        <el-table-column prop="phone" label="手机号" width="140" />
+        <el-table-column prop="plateNo" label="车牌" width="120" />
+        <el-table-column label="角色" width="100">
+          <template #default="{ row }">{{ roleText(row.role) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">
+              {{ row.status === 'ACTIVE' ? '已启用' : '已停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEditor(row)">编辑</el-button>
+            <el-button v-if="row.status === 'ACTIVE'" link type="danger" @click="askDisable(row)">停用</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <el-dialog v-model="editorVisible" :title="editingEmpNo ? '编辑员工' : '新增员工'" width="520px">
+      <el-form :model="form" label-width="90px">
+        <el-form-item label="工号">
+          <el-input v-model="form.empNo" :disabled="!!editingEmpNo" placeholder="如 T00123" />
+        </el-form-item>
+        <el-form-item label="姓名">
+          <el-input v-model="form.empName" placeholder="员工姓名" />
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="form.phone" placeholder="11 位手机号" />
+        </el-form-item>
+        <el-form-item label="部门">
+          <el-input v-model="form.deptName" placeholder="所属部门" />
+        </el-form-item>
+        <el-form-item label="车牌">
+          <el-input v-model="form.plateNo" placeholder="选填" />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="form.role" style="width: 100%">
+            <el-option label="员工" value="EMPLOYEE" />
+            <el-option label="管理员" value="ADMIN" />
+            <el-option label="财务" value="FINANCE" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editorVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import {
+  createEmployee,
+  disableEmployee,
+  fetchWhitelist,
+  importWhitelist,
+  updateEmployee,
+  type EmployeeRecordDto,
+} from '../api/admin';
+import type { EmployeeRole, EmployeeStatus, UpsertEmployeeRequest } from '@tdcharge/shared';
+
+const items = ref<EmployeeRecordDto[]>([]);
+const loading = ref(false);
+const saving = ref(false);
+
+const query = reactive<{ keyword: string; status: EmployeeStatus | '' }>({ keyword: '', status: '' });
+
+const editorVisible = ref(false);
+const editingEmpNo = ref<string | null>(null);
+const form = reactive<UpsertEmployeeRequest>({
+  empNo: '',
+  empName: '',
+  phone: '',
+  deptName: '',
+  plateNo: null,
+  role: 'EMPLOYEE',
+  status: 'ACTIVE',
+});
+
+async function load(): Promise<void> {
+  loading.value = true;
+  try {
+    const result = await fetchWhitelist({
+      keyword: query.keyword.trim() || undefined,
+      status: query.status || undefined,
+    });
+    items.value = result.items;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '白名单加载失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openEditor(row: EmployeeRecordDto | null): void {
+  editingEmpNo.value = row ? row.empNo : null;
+  form.empNo = row?.empNo ?? '';
+  form.empName = row?.empName ?? '';
+  form.phone = row?.phone ?? '';
+  form.deptName = row?.deptName ?? '';
+  form.plateNo = row?.plateNo ?? null;
+  form.role = row?.role ?? 'EMPLOYEE';
+  form.status = row?.status ?? 'ACTIVE';
+  editorVisible.value = true;
+}
+
+async function save(): Promise<void> {
+  if (saving.value) return;
+  if (!form.empNo.trim() || !form.empName.trim()) {
+    ElMessage.warning('工号与姓名不能为空');
+    return;
+  }
+  if (form.phone.trim().length < 6) {
+    ElMessage.warning('请填写有效手机号');
+    return;
+  }
+  const body: UpsertEmployeeRequest = {
+    ...form,
+    empNo: form.empNo.trim(),
+    empName: form.empName.trim(),
+    phone: form.phone.trim(),
+    deptName: form.deptName.trim(),
+    plateNo: form.plateNo && form.plateNo.trim() ? form.plateNo.trim() : null,
+  };
+  saving.value = true;
+  try {
+    if (editingEmpNo.value) await updateEmployee(editingEmpNo.value, body);
+    else await createEmployee(body);
+    ElMessage.success('保存成功');
+    editorVisible.value = false;
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function askDisable(row: EmployeeRecordDto): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确认停用 ${row.empName}（${row.empNo}）？停用后该员工将无法扫码充电。`, '停用确认', {
+      type: 'warning',
+      confirmButtonText: '确认停用',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await disableEmployee(row.empNo);
+    ElMessage.success('已停用');
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '停用失败');
+  }
+}
+
+async function onFileChange(uploadFile: { name: string; raw?: File }): Promise<void> {
+  const file = uploadFile.raw;
+  if (!file) return;
+  const isXlsx = uploadFile.name.toLowerCase().endsWith('.xlsx');
+  const content = isXlsx ? await readAsBase64(file) : await file.text();
+  try {
+    const result = await importWhitelist(uploadFile.name, content);
+    ElMessage.success(`导入完成：共 ${result.total} 行，成功 ${result.accepted} 条，拒绝 ${result.rejected.length} 条`);
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '导入失败');
+  }
+}
+
+function readAsBase64(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('文件读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function roleText(role: EmployeeRole): string {
+  const map: Record<EmployeeRole, string> = { EMPLOYEE: '员工', ADMIN: '管理员', FINANCE: '财务' };
+  return map[role];
+}
+
+load();
+</script>

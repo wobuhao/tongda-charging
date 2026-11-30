@@ -1,0 +1,22 @@
+{
+  "name": "@tdcharge/simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "通达充电桩硬件解耦模拟器：USR-DR512 网关 + 01~04 从站断路器 / 方案 B 4G 直连 JSON 模拟与 T1-T2 协议自动化验证",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "sim": "tsc && node dist/cli.js"
+  },
+  "dependencies": {
+    "decimal.js": "^10.4.3",
+    "mqtt": "^5.10.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
+  }
+}

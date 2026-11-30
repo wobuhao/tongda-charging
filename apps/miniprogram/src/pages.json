@@ -1,0 +1,104 @@
+{
+  "pages": [
+    {
+      "path": "pages/bind/index",
+      "style": {
+        "navigationBarTitleText": "员工身份绑定",
+        "navigationBarBackgroundColor": "#0B6E4F",
+        "navigationBarTextStyle": "white"
+      }
+    },
+    {
+      "path": "pages/charger/index",
+      "style": {
+        "navigationBarTitleText": "扫码充电",
+        "navigationBarBackgroundColor": "#0B6E4F",
+        "navigationBarTextStyle": "white",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/charging/index",
+      "style": {
+        "navigationBarTitleText": "充电中",
+        "navigationBarBackgroundColor": "#0B6E4F",
+        "navigationBarTextStyle": "white",
+        "disableScroll": false
+      }
+    },
+    {
+      "path": "pages/orders/index",
+      "style": {
+        "navigationBarTitleText": "我的充电账单",
+        "navigationBarBackgroundColor": "#0B6E4F",
+        "navigationBarTextStyle": "white",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/order-detail/index",
+      "style": {
+        "navigationBarTitleText": "账单详情",
+        "navigationBarBackgroundColor": "#0B6E4F",
+        "navigationBarTextStyle": "white"
+      }
+    }
+  ],
+  "subPackages": [
+    {
+      "root": "subpackages/admin",
+      "name": "admin",
+      "pages": [
+        {
+          "path": "dashboard/index",
+          "style": {
+            "navigationBarTitleText": "设备大盘",
+            "navigationBarBackgroundColor": "#0B6E4F",
+            "navigationBarTextStyle": "white",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "whitelist/index",
+          "style": {
+            "navigationBarTitleText": "员工白名单",
+            "navigationBarBackgroundColor": "#0B6E4F",
+            "navigationBarTextStyle": "white",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "tariff/index",
+          "style": {
+            "navigationBarTitleText": "光伏分时电价",
+            "navigationBarBackgroundColor": "#0B6E4F",
+            "navigationBarTextStyle": "white"
+          }
+        },
+        {
+          "path": "reports/index",
+          "style": {
+            "navigationBarTitleText": "财务对账报表",
+            "navigationBarBackgroundColor": "#0B6E4F",
+            "navigationBarTextStyle": "white"
+          }
+        },
+        {
+          "path": "orders/index",
+          "style": {
+            "navigationBarTitleText": "异常单核销",
+            "navigationBarBackgroundColor": "#0B6E4F",
+            "navigationBarTextStyle": "white",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "通达光伏充电",
+    "navigationBarBackgroundColor": "#0B6E4F",
+    "backgroundColor": "#F5F7F6"
+  }
+}

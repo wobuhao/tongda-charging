@@ -1,0 +1,25 @@
+{
+  "name": "@tdcharge/miniprogram",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "通达光伏充电桩 · 员工微信小程序端（uni-app / Vue 3 / TypeScript / Pinia）",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "build:mp-weixin": "uni build -p mp-weixin"
+  },
+  "dependencies": {
+    "@dcloudio/uni-app": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-mp-weixin": "3.0.0-alpha-5030820261124002",
+    "@tdcharge/shared": "*",
+    "pinia": "^2.2.6",
+    "vue": "^3.4.38"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.8",
+    "@dcloudio/uni-cli-shared": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/vite-plugin-uni": "3.0.0-alpha-5030820261124002",
+    "vite": "5.2.8"
+  }
+}
