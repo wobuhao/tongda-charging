@@ -29,6 +29,10 @@ export function adminWhitelistItemPath(empNo: string): string {
   return `${API_V1_PREFIX}/admin/whitelist/${encodeURIComponent(empNo)}`;
 }
 
+export function adminWhitelistPermanentDeletePath(empNo: string): string {
+  return `${API_V1_PREFIX}/admin/whitelist/${encodeURIComponent(empNo)}/permanent`;
+}
+
 export function adminWhitelistImportPath(): string {
   return `${API_V1_PREFIX}/admin/whitelist/import`;
 }

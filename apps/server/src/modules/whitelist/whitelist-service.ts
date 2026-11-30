@@ -27,6 +27,7 @@ export interface WhitelistRepository {
   findByPhone(phone: string): Promise<EmployeeRecord | null>;
   upsert(input: UpsertEmployeeRequest): Promise<EmployeeRecord>;
   disable(empNo: string): Promise<boolean>;
+  remove?(empNo: string): Promise<EmployeeRecord | null>;
 }
 
 export interface WhitelistImportInput {
@@ -265,6 +266,15 @@ export class WhitelistService {
   async disable(empNo: string): Promise<void> {
     const ok = await this.repo.disable(empNo);
     if (!ok) throw new HttpError(404, `未找到员工: ${empNo}`);
+  }
+
+  async remove(empNo: string): Promise<EmployeeRecord> {
+    if (!this.repo.remove) {
+      throw new HttpError(501, '当前存储引擎不支持物理删除员工');
+    }
+    const deleted = await this.repo.remove(empNo);
+    if (!deleted) throw new HttpError(404, `未找到员工: ${empNo}`);
+    return deleted;
   }
 
   async importFile(input: WhitelistImportInput): Promise<WhitelistImportResult> {

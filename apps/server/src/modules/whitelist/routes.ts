@@ -114,6 +114,38 @@ export function registerWhitelistRoutes(app: FastifyInstance, deps: WhitelistRou
     return { empNo, status: 'DISABLED' };
   });
 
+  // 彻底删除员工（默认仅超级管理员 SUPER_ADMIN 拥有 whitelist:delete 权限）
+  app.delete('/api/v1/admin/whitelist/:empNo/permanent', async (request) => {
+    const principal = await assertPermission(
+      deps.resolvePrincipal(request),
+      'whitelist:delete',
+      deps.checkPermission
+    );
+    const { empNo } = request.params as { empNo: string };
+    const deleted = await deps.service.remove(empNo);
+    await deps.auditRepo?.writeAuditLog({
+      operatorId: principal.operatorId,
+      actionType: 'WHITELIST_CHANGE',
+      targetId: empNo,
+      beforeJson: {
+        empNo: deleted.empNo,
+        empName: deleted.empName,
+        phone: deleted.phone,
+        deptName: deleted.deptName,
+        role: deleted.role,
+        status: deleted.status,
+      },
+      afterJson: {
+        action: 'PERMANENT_DELETE',
+        deleted: true,
+        operatorName: principal.empName,
+        operatorAccount: principal.empNo,
+      },
+      clientIp: request.ip,
+    });
+    return { empNo, deleted: true };
+  });
+
   app.get('/api/v1/admin/whitelist/template.xlsx', async (request, reply) => {
     await assertPermission(deps.resolvePrincipal(request), 'whitelist:manage', deps.checkPermission);
     const bytes = buildWhitelistTemplateXlsx();

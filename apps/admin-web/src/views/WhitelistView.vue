@@ -53,10 +53,11 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEditor(row)">编辑</el-button>
-            <el-button v-if="row.status === 'ACTIVE'" link type="danger" @click="askDisable(row)">停用</el-button>
+            <el-button v-if="row.status === 'ACTIVE'" link type="warning" @click="askDisable(row)">停用</el-button>
+            <el-button v-if="canDeleteEmployee" link type="danger" @click="askPermanentDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -118,6 +119,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   createEmployee,
+  deleteEmployeePermanently,
   disableEmployee,
   downloadWhitelistTemplate,
   fetchDepartments,
@@ -126,6 +128,7 @@ import {
   updateEmployee,
   type EmployeeRecordDto,
 } from '../api/admin';
+import { hasSessionPermission, loadSession } from '../api/http';
 import type { DepartmentDto, EmployeeRole, EmployeeStatus, UpsertEmployeeRequest } from '@tdcharge/shared';
 
 const route = useRoute();
@@ -136,6 +139,7 @@ const saving = ref(false);
 const downloadingTpl = ref(false);
 
 const activeDepartments = computed(() => departments.value.filter((d) => d.status === 'ACTIVE'));
+const canDeleteEmployee = computed(() => hasSessionPermission(loadSession(), 'whitelist:delete'));
 
 const query = reactive<{ keyword: string; deptName: string; status: EmployeeStatus | '' }>({
   keyword: '',
@@ -240,6 +244,29 @@ async function askDisable(row: EmployeeRecordDto): Promise<void> {
     await load();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '停用失败');
+  }
+}
+
+async function askPermanentDelete(row: EmployeeRecordDto): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确认彻底删除员工 ${row.empName}（${row.empNo}）？此操作将从数据库永久移除该员工记录并写入审计日志，不可恢复！`,
+      '超管删除确认',
+      {
+        type: 'error',
+        confirmButtonText: '确认彻底删除',
+        cancelButtonText: '取消',
+      }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await deleteEmployeePermanently(row.empNo);
+    ElMessage.success(`已彻底删除员工 ${row.empName}（${row.empNo}）`);
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除失败');
   }
 }
 

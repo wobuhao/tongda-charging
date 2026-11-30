@@ -227,7 +227,8 @@ const permissionGroups: Array<{
   {
     title: '准入、访客与财务',
     items: [
-      { code: 'whitelist:manage', label: '员工白名单管理', desc: '增删改员工权限及 Excel/CSV 批量导入' },
+      { code: 'whitelist:manage', label: '员工与部门管理', desc: '增删改部门、员工白名单及批量导入' },
+      { code: 'whitelist:delete', label: '彻底删除员工', desc: '从数据库永久移除员工记录（默认仅超管拥有）' },
       { code: 'visitor:manage', label: '外来访客充电管理', desc: '配置访客开放策略、电价加价与临时通行码' },
       { code: 'report:view', label: '月结财务报表', desc: '查看月结分段电量汇总并导出 Excel/CSV' },
       { code: 'order:settle', label: '异常单核销退差', desc: '补录断网挂起单结束表底并触发退差' },

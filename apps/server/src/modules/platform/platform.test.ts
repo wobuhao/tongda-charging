@@ -285,4 +285,45 @@ describe('Platform RBAC, Audit Logs & Visitor Charging', () => {
     });
     expect(delOk.statusCode).toBe(200);
   });
+
+  it('grants permanent employee deletion to SUPER_ADMIN only by default', async () => {
+    const { app } = await createTestApp();
+    const superLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/admin/login',
+      payload: { username: 'admin', password: 'admin123' },
+    });
+    const superHeader = { authorization: `Bearer ${(superLogin.json() as { token: string }).token}` };
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/admin/login',
+      payload: { username: 'TD999', password: 'tdcharge-admin' },
+    });
+    const adminHeader = { authorization: `Bearer ${(adminLogin.json() as { token: string }).token}` };
+
+    // Regular ADMIN cannot permanently delete employee (403)
+    const denied = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/admin/whitelist/TD003/permanent',
+      headers: adminHeader,
+    });
+    expect(denied.statusCode).toBe(403);
+
+    // SUPER_ADMIN can permanently delete employee (200)
+    const allowed = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/admin/whitelist/TD003/permanent',
+      headers: superHeader,
+    });
+    expect(allowed.statusCode).toBe(200);
+
+    // Employee is gone
+    const listAfter = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/whitelist?keyword=TD003',
+      headers: superHeader,
+    });
+    expect((listAfter.json() as { items: unknown[] }).items).toHaveLength(0);
+  });
 });

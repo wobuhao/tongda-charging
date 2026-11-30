@@ -583,6 +583,19 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
     return true;
   }
 
+  async remove(empNo: string): Promise<EmployeeRecord | null> {
+    const existing = this.employees.get(empNo);
+    if (!existing) return null;
+    const blockingStatuses = new Set(['PAID_OPENING', 'CHARGING', 'STOPPING', 'SETTLE_PENDING_SYNC', 'SETTLING']);
+    for (const order of this.orders.values()) {
+      if (order.employeeId === existing.id && blockingStatuses.has(order.status)) {
+        throw new HttpError(409, `员工 ${existing.empName}（${empNo}）存在进行中或未结算订单 ${order.orderNo}，请先核销后再删除`);
+      }
+    }
+    this.employees.delete(empNo);
+    return { ...existing };
+  }
+
   // --- TariffRepository ---
   async getActive(): Promise<TariffConfigRecord | null> {
     return this.tariffVersions.find((v) => v.isActive) ?? null;

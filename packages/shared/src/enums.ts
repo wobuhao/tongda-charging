@@ -31,6 +31,7 @@ export const ADMIN_PERMISSIONS = [
   'dashboard:view',
   'charger:control',
   'whitelist:manage',
+  'whitelist:delete',
   'visitor:manage',
   'tariff:manage',
   'report:view',

@@ -20,6 +20,7 @@ import {
   adminWhitelistImportPath,
   adminWhitelistItemPath,
   adminWhitelistPath,
+  adminWhitelistPermanentDeletePath,
   adminWhitelistTemplatePath,
   visitorAuthPath,
   type AdminAccountDto,
@@ -160,6 +161,12 @@ export function updateEmployee(empNo: string, body: UpsertEmployeeRequest): Prom
 
 export function disableEmployee(empNo: string): Promise<{ empNo: string; status: EmployeeStatus }> {
   return httpRequest<{ empNo: string; status: EmployeeStatus }>(adminWhitelistItemPath(empNo), {
+    method: 'DELETE',
+  });
+}
+
+export function deleteEmployeePermanently(empNo: string): Promise<{ empNo: string; deleted: boolean }> {
+  return httpRequest<{ empNo: string; deleted: boolean }>(adminWhitelistPermanentDeletePath(empNo), {
     method: 'DELETE',
   });
 }

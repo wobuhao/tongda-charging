@@ -237,6 +237,23 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
           updatedAt: ts,
         }))
       );
+    } else {
+      // 确保已初始化库中的超级管理员始终同步拥有全部最新权限码
+      const [superRow] = await this.db
+        .select()
+        .from(adminRolePermissions)
+        .where(eq(adminRolePermissions.roleCode, 'SUPER_ADMIN'))
+        .limit(1);
+      const fullSuperPerms = [...(DEFAULT_ROLE_PERMISSIONS.SUPER_ADMIN ?? [])];
+      if (superRow && Array.isArray(superRow.permissionsJson)) {
+        const merged = [...new Set([...superRow.permissionsJson, ...fullSuperPerms])];
+        if (merged.length !== superRow.permissionsJson.length) {
+          await this.db
+            .update(adminRolePermissions)
+            .set({ permissionsJson: merged, updatedAt: ts })
+            .where(eq(adminRolePermissions.roleCode, 'SUPER_ADMIN'));
+        }
+      }
     }
 
     const existingSuperAdmin = await this.db
@@ -668,6 +685,35 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
       .set({ status: 'DISABLED', updatedAt: new Date(this.now()) })
       .where(eq(employees.empNo, empNo));
     return true;
+  }
+
+  async remove(empNo: string): Promise<EmployeeRecord | null> {
+    const existing = await this.findByEmpNo(empNo);
+    if (!existing) return null;
+    const blockingOrders = await this.db
+      .select({ orderNo: chargingOrders.orderNo })
+      .from(chargingOrders)
+      .where(
+        and(
+          eq(chargingOrders.employeeId, existing.id),
+          inArray(chargingOrders.status, [
+            'PAID_OPENING',
+            'CHARGING',
+            'STOPPING',
+            'SETTLE_PENDING_SYNC',
+            'SETTLING',
+          ])
+        )
+      )
+      .limit(1);
+    if (blockingOrders.length > 0) {
+      throw new HttpError(
+        409,
+        `员工 ${existing.empName}（${empNo}）存在进行中或未结算订单 ${blockingOrders[0]!.orderNo}，请先核销后再删除`
+      );
+    }
+    await this.db.delete(employees).where(eq(employees.empNo, empNo));
+    return existing;
   }
 
   // --- TariffRepository ---
