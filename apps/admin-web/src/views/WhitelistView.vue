@@ -2,6 +2,13 @@
   <div class="td-page">
     <h2 class="td-page__title">员工白名单</h2>
     <p class="td-page__desc">维护可扫码充电的员工白名单；支持按工号 / 姓名 / 部门检索与 CSV / XLSX 批量导入。</p>
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+      title="批量导入仅「姓名」与「手机号」为必填；工号、部门、角色可留空，系统将自动生成工号并填充默认部门（未分配部门）与默认角色（员工）。"
+    />
 
     <div class="td-panel">
       <div class="td-toolbar">

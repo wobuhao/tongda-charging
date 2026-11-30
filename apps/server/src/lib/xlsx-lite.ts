@@ -265,6 +265,16 @@ function parseSharedStrings(xml: string): string[] {
   return strings;
 }
 
+function columnIndexFromRef(ref: string): number {
+  const letters = /^([A-Za-z]+)/.exec(ref)?.[1]?.toUpperCase();
+  if (!letters) return -1;
+  let index = 0;
+  for (let i = 0; i < letters.length; i++) {
+    index = index * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return index - 1;
+}
+
 function parseSheetRows(xml: string, shared: string[]): string[][] {
   const rows: string[][] = [];
   const rowRe = /<row[^>]*>([\s\S]*?)<\/row>/g;
@@ -276,16 +286,23 @@ function parseSheetRows(xml: string, shared: string[]): string[][] {
     while ((cellMatch = cellRe.exec(rowMatch[1]!)) !== null) {
       const attrs = cellMatch[1] ?? '';
       const body = cellMatch[2] ?? '';
+      const refMatch = /r="([^"]+)"/.exec(attrs);
+      const colIdx = refMatch ? columnIndexFromRef(refMatch[1]!) : cells.length;
+      const targetIdx = colIdx >= 0 ? colIdx : cells.length;
+      while (cells.length < targetIdx) cells.push('');
+
       const typeMatch = /t="([^"]+)"/.exec(attrs);
       const type = typeMatch ? typeMatch[1] : 'n';
+      let cellValue = '';
       if (type === 'inlineStr') {
         const inline = /<t[^>]*>([\s\S]*?)<\/t>/.exec(body);
-        cells.push(inline ? decodeXml(inline[1]!) : '');
-        continue;
+        cellValue = inline ? decodeXml(inline[1]!) : '';
+      } else {
+        const value = /<v>([\s\S]*?)<\/v>/.exec(body);
+        const raw = value ? value[1]! : '';
+        cellValue = type === 's' ? (shared[Number(raw)] ?? '') : decodeXml(raw);
       }
-      const value = /<v>([\s\S]*?)<\/v>/.exec(body);
-      const raw = value ? value[1]! : '';
-      cells.push(type === 's' ? (shared[Number(raw)] ?? '') : decodeXml(raw));
+      cells[targetIdx] = cellValue;
     }
     rows.push(cells);
   }

@@ -77,10 +77,21 @@ const ROLE_ALIASES: Record<string, EmployeeRole> = {
   VISITOR: 'VISITOR',
 };
 
-const TEMPLATE_HEADERS = ['工号', '姓名', '手机号', '部门', '车牌号', '角色'];
+const DEFAULT_DEPT_NAME = '未分配部门';
+const DEFAULT_ROLE: EmployeeRole = 'EMPLOYEE';
+
+const TEMPLATE_HEADERS = [
+  '姓名(必填)',
+  '手机号(必填)',
+  '工号(选填,留空自动生成)',
+  '部门(选填,默认未分配部门)',
+  '车牌号(选填)',
+  '角色(选填,默认员工)',
+];
+/** 示例行：第 1 条完整填写；第 2 条仅填姓名与手机号，演示工号/部门/车牌/角色留空自动填充 */
 const TEMPLATE_SAMPLE_ROWS: string[][] = [
-  ['TD101', '赵明', '13800138101', '生产部', '川AD20261', 'EMPLOYEE'],
-  ['TD102', '钱芳', '13800138102', '财务部', '', 'FINANCE'],
+  ['赵明', '13800138101', 'TD101', '生产部', '川AD20261', 'EMPLOYEE'],
+  ['钱芳', '13800138102', '', '', '', ''],
 ];
 
 export function buildWhitelistTemplateXlsx(): Uint8Array {
@@ -98,8 +109,17 @@ function isBlankRow(row: string[]): boolean {
   return row.every((cell) => cell.trim() === '');
 }
 
+/** 归一化表头单元格：去空白、小写、剥离「(必填)/(选填...)」等括号注释 */
+function normalizeHeaderCell(cell: string): string {
+  return cell
+    .trim()
+    .toLowerCase()
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s+/g, '');
+}
+
 function detectHeaderColumns(row: string[]): Record<string, number> | null {
-  const normalized = row.map((cell) => cell.trim().toLowerCase().replace(/\s+/g, ''));
+  const normalized = row.map(normalizeHeaderCell);
   const mapping: Record<string, number> = {};
   let matched = 0;
   for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
@@ -109,12 +129,16 @@ function detectHeaderColumns(row: string[]): Record<string, number> | null {
       matched++;
     }
   }
+  // 命中姓名 + 手机号（或任意 >= 2 个字段）即判定为表头行，兼容极简 2 列表
+  if (matched >= 2 && mapping.empName !== undefined && mapping.phone !== undefined) return mapping;
   return matched >= 3 ? mapping : null;
 }
 
 export interface ValidatedImportRow {
   row: number;
   data: UpsertEmployeeRequest;
+  /** 工号由系统自动生成（源文件留空），落库时可优先复用同手机号已有工号 */
+  empNoGenerated: boolean;
 }
 
 export interface WhitelistMatrixValidation {
@@ -134,7 +158,9 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
 
   const headerColumns = detectHeaderColumns(rows[0]!);
   const dataRows = headerColumns ? rows.slice(1) : rows;
-  const columnOf = (field: string, fallback: number): number => headerColumns?.[field] ?? fallback;
+  // 有表头时按列名取值，缺列返回 -1（取空）；无表头时按传统列序回退
+  const columnOf = (field: string, fallback: number): number =>
+    headerColumns ? (headerColumns[field] ?? -1) : fallback;
 
   const records: ValidatedImportRow[] = [];
   const rejected: WhitelistImportRejected[] = [];
@@ -144,13 +170,42 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
   dataRows.forEach((row, index) => {
     const lineNo = headerColumns ? index + 2 : index + 1;
     const pick = (field: string, fallback: number): string => (row[columnOf(field, fallback)] ?? '').trim();
-    const empNo = pick('empNo', 0);
     const empName = pick('empName', 1);
-    const phone = pick('phone', 2);
-    const deptName = pick('deptName', 3);
+    const rawPhone = pick('phone', 2);
+    const phone = /^\d+(\.\d+)?[eE][+-]?\d+$/.test(rawPhone)
+      ? String(Math.round(Number(rawPhone)))
+      : rawPhone.replace(/\.0+$/, '');
+    const deptName = pick('deptName', 3) || DEFAULT_DEPT_NAME;
     const plateNo = pick('plateNo', 4);
     const rawRole = pick('role', 5);
-    const normalizedRole = rawRole ? (ROLE_ALIASES[rawRole] ?? ROLE_ALIASES[rawRole.toUpperCase()] ?? rawRole.toUpperCase()) : '';
+    const normalizedRole = rawRole ? (ROLE_ALIASES[rawRole] ?? ROLE_ALIASES[rawRole.toUpperCase()] ?? rawRole.toUpperCase()) : DEFAULT_ROLE;
+
+    // 工号留空：按手机号后 6 位生成确定性默认工号；同批次冲突时追加序号
+    const rawEmpNo = pick('empNo', 0);
+    let empNo = rawEmpNo;
+    const empNoGenerated = rawEmpNo === '';
+    if (empNoGenerated) {
+      const base = `TD${phone.slice(-6)}`;
+      empNo = base;
+      let seq = 1;
+      while (seenEmpNo.has(empNo)) {
+        seq += 1;
+        empNo = `${base}-${seq}`;
+      }
+    } else if (seenEmpNo.has(empNo)) {
+      rejected.push({ row: lineNo, empNo, reason: '文件内工号重复' });
+      return;
+    }
+
+    // 先做清晰中文必填与手机号校验，避免弹出英文 Zod 报错
+    if (!empName) {
+      rejected.push({ row: lineNo, empNo: empNo || '-', reason: '姓名不能为空' });
+      return;
+    }
+    if (!PHONE_RE.test(phone)) {
+      rejected.push({ row: lineNo, empNo: empNo || empName, reason: `手机号格式不合法（需 11 位大陆手机号）: ${phone || '空'}` });
+      return;
+    }
 
     const parsed = UpsertEmployeeRequestSchema.safeParse({
       empNo,
@@ -158,19 +213,11 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
       phone,
       deptName,
       plateNo: plateNo === '' ? null : plateNo,
-      role: normalizedRole === '' ? undefined : normalizedRole,
+      role: normalizedRole,
     });
     if (!parsed.success) {
       const detail = parsed.error.issues.map((issue) => issue.message).join('; ');
       rejected.push({ row: lineNo, empNo, reason: detail || '字段校验失败' });
-      return;
-    }
-    if (!PHONE_RE.test(parsed.data.phone)) {
-      rejected.push({ row: lineNo, empNo, reason: `手机号格式不合法: ${parsed.data.phone}` });
-      return;
-    }
-    if (seenEmpNo.has(parsed.data.empNo)) {
-      rejected.push({ row: lineNo, empNo, reason: '文件内工号重复' });
       return;
     }
     if (seenPhone.has(parsed.data.phone)) {
@@ -179,7 +226,7 @@ export function validateWhitelistImportMatrix(matrix: string[][]): WhitelistMatr
     }
     seenEmpNo.add(parsed.data.empNo);
     seenPhone.add(parsed.data.phone);
-    records.push({ row: lineNo, data: parsed.data });
+    records.push({ row: lineNo, data: parsed.data, empNoGenerated });
   });
 
   return { records, rejected };
@@ -237,12 +284,24 @@ export class WhitelistService {
     const { records, rejected } = validateWhitelistImportMatrix(matrix);
     let accepted = 0;
     for (const record of records) {
+      let empNo = record.data.empNo;
       const owner = await this.repo.findByPhone(record.data.phone);
-      if (owner && owner.empNo !== record.data.empNo) {
-        rejected.push({ row: record.row, empNo: record.data.empNo, reason: `手机号已被工号 ${owner.empNo} 占用` });
-        continue;
+      if (owner) {
+        // 同手机号已存在：工号留空场景复用其已有工号；显式工号不一致则视为占用冲突
+        if (owner.empNo !== empNo && !record.empNoGenerated) {
+          rejected.push({ row: record.row, empNo, reason: `手机号已被工号 ${owner.empNo} 占用` });
+          continue;
+        }
+        empNo = owner.empNo;
+      } else if (record.empNoGenerated) {
+        // 自动生成工号需避开库内已有工号，冲突时追加序号
+        let seq = 1;
+        while (await this.repo.findByEmpNo(empNo)) {
+          seq += 1;
+          empNo = `${record.data.empNo}-${seq}`;
+        }
       }
-      await this.repo.upsert(record.data);
+      await this.repo.upsert({ ...record.data, empNo });
       accepted++;
     }
 
