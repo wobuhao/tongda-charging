@@ -95,7 +95,7 @@
       </el-table>
     </div>
 
-    <el-drawer v-model="drawerVisible" title="审计日志详情" size="520px">
+    <el-drawer v-model="drawerVisible" title="审计日志详情" size="520px" append-to-body>
       <div v-if="activeLog" class="audit-detail">
         <div class="detail-meta">
           <div class="detail-row"><span>日志编号</span><strong class="td-mono">#{{ activeLog.id }}</strong></div>

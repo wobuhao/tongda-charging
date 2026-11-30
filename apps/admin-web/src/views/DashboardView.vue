@@ -389,7 +389,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="460px">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="460px" append-to-body align-center>
       <p class="dialog__hint">该操作将立即通过 4G 下发指令并写入审计日志，请填写操作原因。</p>
       <el-input
         v-model="reason"

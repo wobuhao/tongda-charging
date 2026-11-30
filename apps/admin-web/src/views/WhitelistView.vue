@@ -43,7 +43,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="editorVisible" :title="editingEmpNo ? '编辑员工' : '新增员工'" width="520px">
+    <el-dialog v-model="editorVisible" :title="editingEmpNo ? '编辑员工' : '新增员工'" width="520px" append-to-body align-center>
       <el-form :model="form" label-width="90px">
         <el-form-item label="工号">
           <el-input v-model="form.empNo" :disabled="!!editingEmpNo" placeholder="如 T00123" />

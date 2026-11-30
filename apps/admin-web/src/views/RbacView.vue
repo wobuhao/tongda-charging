@@ -148,6 +148,8 @@
       v-model="accountDialogVisible"
       :title="isEditingAccount ? `编辑后台账号 · ${accountForm.username}` : '新建后台账号'"
       width="480px"
+      append-to-body
+      align-center
     >
       <el-form :model="accountForm" label-width="92px">
         <el-form-item label="登录账号" required>

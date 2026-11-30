@@ -39,7 +39,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="settleVisible" :title="`核销 ${settling?.orderNo ?? ''}`" width="520px">
+    <el-dialog v-model="settleVisible" :title="`核销 ${settling?.orderNo ?? ''}`" width="520px" append-to-body align-center>
       <el-form label-width="100px">
         <el-form-item label="结束表底">
           <el-input v-model="endKwh" placeholder="如 128.456" />

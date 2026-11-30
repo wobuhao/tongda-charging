@@ -184,7 +184,7 @@
     </div>
 
     <!-- 发放访客通行码弹窗 -->
-    <el-dialog v-model="createDialogVisible" title="发放外来访客临时充电通行码" width="500px">
+    <el-dialog v-model="createDialogVisible" title="发放外来访客临时充电通行码" width="500px" append-to-body align-center>
       <el-form :model="passForm" label-width="100px">
         <el-form-item label="访客姓名" required>
           <el-input v-model="passForm.visitorName" placeholder="如 王经理" />
@@ -223,7 +223,7 @@
     </el-dialog>
 
     <!-- 访客扫码鉴权模拟体验弹窗 -->
-    <el-dialog v-model="simDialogVisible" title="外来访客扫码充电鉴权验证" width="520px">
+    <el-dialog v-model="simDialogVisible" title="外来访客扫码充电鉴权验证" width="520px" append-to-body align-center>
       <p class="sim-hint">
         模拟外来人员微信扫码后的真实接口调用（<code class="td-mono">POST /api/v1/visitor/auth</code>），验证放行规则与访客实时电价。
       </p>
