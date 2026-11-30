@@ -21,7 +21,8 @@ E:\通达充电桩计费项目\
     ├── apps/
     │   ├── server/                     # @tdcharge/server：Fastify API + 计费/守护/状态机 + 双模驱动 + Drizzle MySQL
     │   │   ├── config/modbus-register-map.json  # 可热调的 36mm 断路器 Modbus 寄存器点表
-    │   │   ├── drizzle/0001_init.sql   # MySQL 8.0 9 张核心表初始化建表 SQL
+    │   │   ├── drizzle/0001_init.sql   # MySQL 8.0/8.4 9 张核心表初始化建表 SQL
+    │   │   ├── drizzle/0002_demo_seed.sql # 本地演示与初始管理员/白名单/订单种子 SQL
     │   │   └── src/
     │   ├── miniprogram/                # @tdcharge/miniprogram：uni-app (Vue 3) 微信小程序（员工主包 + 管理员分包）
     │   └── admin-web/                  # @tdcharge/admin-web：Vue 3 + Element Plus PC Web 运营管理后台
@@ -71,7 +72,7 @@ node dist/index.js
 ```
 
 ```bash
-# 终端 2：启动 PC 管理后台（Vite 开发服务，监听 127.0.0.1:5174，自动代理 /api/v1 -> :3000）
+# 终端 2：启动 PC 管理后台（Vite 开发服务，监听 0.0.0.0:5174，支持本机及局域网访问，自动代理 /api/v1 -> :3000）
 cd E:\通达充电桩计费项目\code
 npm run dev -w @tdcharge/admin-web
 ```
@@ -82,13 +83,15 @@ npm run dev -w @tdcharge/admin-web
 
 - **一键启动**：运行 `scripts\start-demo.cmd`
 - **一键停止**：运行 `scripts\stop-demo.cmd`
+- **一键切换本机 MySQL 持久化**：双击运行 `scripts\init-local-mysql.cmd`（输入本机 MySQL `root` 密码，自动完成建库、导入 `0001_init.sql` + `0002_demo_seed.sql`、生成 `.env` 并重启后端）
 - **运行日志**：位于 `logs\server.out.log` / `logs\server.err.log` / `logs\admin-web.out.log`
 
 ### 4. 本地演示访问与默认账号
 
 启动完成后打开浏览器访问：
 
-- **PC 管理后台**：`http://127.0.0.1:5174/`
+- **PC 管理后台（本机）**：`http://127.0.0.1:5174/`
+- **PC 管理后台（局域网）**：`http://<本机局域网IP>:5174/`（默认监听 `0.0.0.0:5174`）
 - **后端健康检查**：`http://127.0.0.1:3000/api/health`（返回 `{"status":"ok",...}`）
 
 | 演示角色 | 工号 | 姓名 | 默认密码 | 可访问模块 |
@@ -139,7 +142,17 @@ npm test
 - **T4**：带载后拔枪降至 `<50W` 持续 15 分钟自动断电结算退差；
 - **T6**：网关离线 15 秒合闸超时自动保护性分闸 + 100% 全额原路退款（确定性单号 `RF_<orderNo>`）。
 
-### 2. 本地容器（MySQL 8.0 + EMQX 5.8）与硬件模拟器联调
+### 2. 本机已装 MySQL（非 Docker）直连初始化与切换
+
+如果本机已运行 Windows/Linux 原生 MySQL 8.0/8.4（已占用 `3306` 端口），直接复用本机库即可，无需启动 Docker MySQL：
+
+- **方式一（Windows 一键脚本，推荐）**：双击或终端运行 `scripts\init-local-mysql.cmd`，按提示输入本机 MySQL `root` 密码，脚本会自动创建 `tdcharge` 库与用户、导入 `0001_init.sql` 与 `0002_demo_seed.sql`、生成本地 `.env` 并重启后台服务切至 MySQL 持久化模式。
+- **方式二（HeidiSQL / Navicat 手动导入）**：
+  1. 新建数据库 `tdcharge`（字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci`）及对应账号；
+  2. 依次导入执行 `apps/server/drizzle/0001_init.sql`（9 张核心表）与 `apps/server/drizzle/0002_demo_seed.sql`（预置 4 台桩、默认电价、管理员 `TD999` / 财务 `TD888` / 3 名员工及演示订单）；
+  3. 复制 `.env.example` 为 `.env`，修改 `STORE_DRIVER=mysql` 与 `DATABASE_URL`，以 `node --env-file-if-exists=..\..\.env dist\index.js` 启动后端即可。
+
+### 3. 本地容器（MySQL 8.0 + EMQX 5.8）与硬件模拟器联调
 
 ```bash
 # 1. 启动本地开发版 MySQL 8.0 与 EMQX 5.8（管理台 http://127.0.0.1:18083）
