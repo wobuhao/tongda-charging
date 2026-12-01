@@ -256,15 +256,15 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
       }
     }
 
-    const existingSuperAdmin = await this.db
-      .select({ id: adminAccounts.id })
+    const [existingSuperAdmin] = await this.db
+      .select({ id: adminAccounts.id, displayName: adminAccounts.displayName })
       .from(adminAccounts)
       .where(eq(adminAccounts.username, 'admin'))
       .limit(1);
-    if (existingSuperAdmin.length === 0) {
+    if (!existingSuperAdmin) {
       await this.db.insert(adminAccounts).values({
         username: 'admin',
-        displayName: '系统超级管理员',
+        displayName: '超级管理员',
         passwordHash: hashPassword('admin123'),
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
@@ -273,6 +273,12 @@ export class DrizzleMysqlTongdaStore implements TongdaRuntimeStore {
         createdAt: ts,
         updatedAt: ts,
       });
+    } else if (existingSuperAdmin.displayName === '系统超级管理员') {
+      // 存量库迁移：旧默认显示名改为「超级管理员」
+      await this.db
+        .update(adminAccounts)
+        .set({ displayName: '超级管理员', updatedAt: ts })
+        .where(eq(adminAccounts.username, 'admin'));
     }
 
     const existingVisitorPolicy = await this.db

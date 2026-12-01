@@ -112,7 +112,7 @@ export class InMemoryTongdaStore implements TongdaRuntimeStore {
     this.adminAccounts.set('admin', {
       id: this.nextAdminAccountId++,
       username: 'admin',
-      displayName: '系统超级管理员',
+      displayName: '超级管理员',
       passwordHash: hashPassword('admin123'),
       role: 'SUPER_ADMIN',
       status: 'ACTIVE',

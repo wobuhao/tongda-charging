@@ -77,10 +77,13 @@ export function registerPlatformRoutes(app: FastifyInstance, deps: PlatformRoute
     const principal = deps.resolvePrincipal(request);
     if (!principal) throw new HttpError(401, '未登录或登录状态已失效');
     const permissions = await deps.platformRepo.getRolePermissions(principal.role);
+    // 后台账号以后台表最新 displayName 为准，刷新页面无需重新登录即生效；
+    // 员工登录查无后台账号时沿用 token 中的 empName
+    const adminAccount = await deps.platformRepo.findAdminAccountByUsername(principal.empNo);
     return {
       operatorId: principal.operatorId,
       empNo: principal.empNo,
-      empName: principal.empName,
+      empName: adminAccount?.displayName ?? principal.empName,
       role: principal.role,
       permissions,
     };
